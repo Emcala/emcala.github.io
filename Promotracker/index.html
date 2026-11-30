@@ -239,7 +239,7 @@
     const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRkd2RxZ3RueXFuc2lnemhoeHNsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODMwOTE3NDcsImV4cCI6MjA5ODY2Nzc0N30.aiYnQ3g1HIk1e4G89sODitBqtPlzva_akCz5ruvLw-8';
     const INTERVALO_REFRESCO_MS = 300000; // 5 min (igual que el GAS, que actualiza la tabla cada 5 min)
 
-    const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    const supabaseClient = EmcalaAuth.getSupabase();
 
     function emailToUsuario(email) {
       return (email || '').split('@')[0].toUpperCase();
@@ -348,7 +348,7 @@
 
       const { data: todosLosPromotores } = await supabaseClient
         .from('promotores')
-        .select('nombre, supervisor_login, supervisor_nombre')
+        .select('nombre, vend_codigo, supervisor_login, supervisor_nombre')
         .order('nombre');
       listaPromotoresCompleta = todosLosPromotores || [];
 
@@ -690,6 +690,65 @@
       });
     }
 
+    // ==========================================================
+    // CLIENTES A VISITAR HOY (desde ruta_del_dia en Supabase)
+    // ==========================================================
+    let capaClientesDia = null;
+    let promotorClientesDia = null;
+    const TITULO_LISTA_BASE = 'Todos los promotores';
+
+    function hoyBA() {
+      return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
+    }
+
+    function quitarClientesDia() {
+      if (capaClientesDia) { map.removeLayer(capaClientesDia); capaClientesDia = null; }
+      promotorClientesDia = null;
+      const titulo = document.getElementById('titulo-lista');
+      if (titulo && !modoSupervisores) titulo.textContent = TITULO_LISTA_BASE;
+    }
+
+    async function mostrarClientesDelDia(nombre, vend) {
+      if (promotorClientesDia === nombre) {
+        quitarClientesDia();
+        renderizarListaLateral();
+        return;
+      }
+      quitarClientesDia();
+      promotorClientesDia = nombre;
+      const titulo = document.getElementById('titulo-lista');
+      titulo.textContent = 'Cargando clientes de ' + nombre + '...';
+
+      const { data, error } = await supabaseClient.rpc('ruta_del_dia', { p_fecha: hoyBA() });
+      if (error) {
+        console.error('Error leyendo ruta_del_dia:', error.message);
+        titulo.textContent = 'No se pudo cargar los clientes';
+        return;
+      }
+      // Si mientras tanto tocaron otro promotor, no pisamos la selección nueva
+      if (promotorClientesDia !== nombre) return;
+
+      const filas = (data || []).filter((f) => f.vnd === String(vend));
+      capaClientesDia = L.layerGroup().addTo(map);
+      filas.forEach((f) => {
+        L.circleMarker([f.lat, f.lng], {
+          radius: 6, color: '#0d6e6e', fillColor: '#20b2aa', fillOpacity: 0.9, weight: 1
+        }).bindPopup(
+          `<strong>${esc(f.razon_social || '')}</strong><br>` +
+          `${esc(f.domicilio || '')}<br>` +
+          `Cliente ${esc(f.cliente)}${f.subcanal ? ' · ' + esc(f.subcanal) : ''}<br>` +
+          `Periodicidad: ${f.periodicidad ?? '-'}`
+        ).addTo(capaClientesDia);
+      });
+      if (filas.length) {
+        map.fitBounds(L.latLngBounds(filas.map((f) => [f.lat, f.lng])), { padding: [40, 40] });
+      }
+      titulo.textContent = filas.length
+        ? `${nombre}: ${filas.length} clientes para hoy`
+        : `${nombre}: sin clientes para hoy`;
+      renderizarListaLateral();
+    }
+
     function renderizarListaLateral() {
       const cont = document.getElementById('lista-promotores');
       if (perfilActual && perfilActual.rol === 'auditor' && modoSupervisores) {
@@ -732,8 +791,13 @@
             <div>${esc(nombre)}</div>
             ${subtagSup}
           </div>
+          <button class="btn-clientes-dia" style="font-size:10px; padding:2px 6px; margin-right:6px; cursor:pointer;">Clientes</button>
           <div class="hora">${item ? esc(item.hora) : ''}</div>
         `;
+        div.querySelector('.btn-clientes-dia').onclick = (ev) => {
+          ev.stopPropagation();
+          mostrarClientesDelDia(nombre, infoProm.vend_codigo);
+        };
         div.onclick = () => {
           if (item) {
             map.setView([item.lat, item.lng], 15);
