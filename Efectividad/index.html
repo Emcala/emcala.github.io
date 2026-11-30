@@ -681,7 +681,7 @@ async function init() {
     const cloudOrTimeout = Promise.race([
       cloudFull,
       new Promise(resolve => setTimeout(() => {
-        console.warn("La nube tarda más de " + (CLOUD_TIMEOUT_MS / 1000) + " segundos; se sigue esperando en segundo plano.");
+        console.warn("La carga de visitas tarda más de " + (CLOUD_TIMEOUT_MS / 1000) + " segundos; sigue en curso y se aplica al terminar.");
         resolve('timeout');
       }, CLOUD_TIMEOUT_MS))
     ]);
