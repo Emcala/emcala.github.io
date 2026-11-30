@@ -865,16 +865,17 @@
 
         const promotores = listaPromotoresCompleta
           .filter((p) => p.supervisor_login === supervisorSeleccionado)
-          .map((p) => p.nombre)
-          .sort();
+          .sort((a, b) => a.nombre.localeCompare(b.nombre));
         const onlineProm = new Set(ultimasPosiciones.filter((p) => p.tipo === 'promotor').map((p) => p.nombre));
 
-        promotores.forEach((nombre) => {
+        promotores.forEach((infoProm) => {
+          const nombre = infoProm.nombre;
           const div = document.createElement('div');
           div.className = 'prom-item';
           div.innerHTML = `
             <div class="dot ${onlineProm.has(nombre) ? 'online' : 'offline'}"></div>
             <div class="nombre">${esc(nombre)}</div>
+            <button class="btn-clientes-dia" style="font-size:10px; padding:2px 6px; margin-right:6px; cursor:pointer;">Clientes</button>
           `;
           div.onclick = () => {
             const marker = marcadoresPromotores[nombre];
@@ -883,6 +884,10 @@
               marker.openPopup();
             }
             if (esMobile()) toggleSidebar(false);
+          };
+          div.querySelector('.btn-clientes-dia').onclick = (ev) => {
+            ev.stopPropagation();
+            mostrarClientesDelDia(nombre, infoProm.vend_codigo);
           };
           cont.appendChild(div);
         });
