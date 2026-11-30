@@ -522,7 +522,8 @@ const MapManager = {
         // Toggle rows
         const toggles = [
             { id: 'show-clients', icon: 'fa-store', label: 'Clientes', default: true },
-            { id: 'color-freq', icon: 'fa-palette', label: 'Días de Visita', default: false }
+            { id: 'color-freq', icon: 'fa-palette', label: 'Días de Visita', default: false },
+            { id: 'show-promoter-zones', icon: 'fa-draw-polygon', label: 'Zonas de Promotores', default: false }
         ];
 
         toggles.forEach(t => {
