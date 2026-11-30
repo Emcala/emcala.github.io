@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Carga de Bases · EMCALA</title>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js" defer></script>
+<script src="../emcala-config.js"></script>
+<script src="../emcala-auth.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<style>
+  :root { --bg:#f5f6f8; --card:#ffffff; --txt:#1d2430; --muted:#6b7483; --ok:#1e8e4e; --err:#c0392b; --accent:#2b6cb0; --line:#dde1e7; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg:#14181f; --card:#1c222c; --txt:#e8ecf2; --muted:#9aa4b2; --ok:#3fbf7a; --err:#ff7b6b; --accent:#6ea8ff; --line:#2c3440; }
+  }
+  :root[data-theme="dark"] { --bg:#14181f; --card:#1c222c; --txt:#e8ecf2; --muted:#9aa4b2; --ok:#3fbf7a; --err:#ff7b6b; --accent:#6ea8ff; --line:#2c3440; }
+  body { margin:0; background:var(--bg); color:var(--txt); font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 24px 16px; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; font-size: .95rem; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px; margin-bottom: 16px; }
+  .card h2 { font-size: 1.05rem; margin: 0 0 6px; }
+  .card p { margin: 0 0 12px; color: var(--muted); font-size: .92rem; }
+  .btn { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 10px 14px; font-size: .95rem; cursor: pointer; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .msg { margin-top: 12px; font-size: .92rem; white-space: pre-line; }
+  .msg.ok { color: var(--ok); }
+  .msg.err { color: var(--err); }
+  .hidden { display: none !important; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Carga de Bases</h1>
+  <p class="sub">Solo para el rol auditor. Cada carga reemplaza la base anterior.</p>
+
+  <div id="sin-permiso" class="card hidden">
+    <h2>No tenés acceso</h2>
+    <p>Esta página es solo para el auditor. Entrá desde el <a href="../portal/index.html">portal</a> con tu usuario.</p>
+  </div>
+
+  <div id="contenido" class="card hidden">
+    <h2>Maestro de clientes (CHESS ERP)</h2>
+    <p>Descargá el maestro desde CHESS ERP y cargalo acá. Se guarda la fila completa de cada cliente y, aparte, el promotor (personal comercial) y los días de visita del maestro.</p>
+    <input type="file" id="maestro-file" accept=".xlsx,.xls,.csv">
+    <div style="margin-top:12px">
+      <button class="btn" id="btn-maestro" disabled>Cargar maestro</button>
+    </div>
+    <div id="maestro-msg" class="msg"></div>
+  </div>
+</div>
+
+<script>
+  // ==========================================================
+  // Config y helpers
+  // ==========================================================
+  const sb = EmcalaAuth.getSupabase();
+
+  const COL = {
+    cliente: 'Cliente',
+    codigo: 'Fuerza de venta 1 Personal comercial',
+    nombre: 'Fuerza de venta 1 Descripcion personal comercial',
+    dias: 'Fuerza de venta 1 Dias de visita'
+  };
+
+  function mostrar(el, texto, tipo){
+    el.textContent = texto;
+    el.className = 'msg ' + (tipo || '');
+  }
+
+  async function esAuditor(){
+    const { data: sesion } = await sb.auth.getSession();
+    const uid = sesion && sesion.session ? sesion.session.user.id : null;
+    if (!uid) return false;
+    const { data: perfil } = await sb.from('perfiles').select('rol, activo').eq('id', uid).single();
+    return !!perfil && perfil.activo === true && perfil.rol === 'auditor';
+  }
+
+  // ==========================================================
+  // Maestro de clientes
+  // ==========================================================
+  const maestroFile = document.getElementById('maestro-file');
+  const btnMaestro = document.getElementById('btn-maestro');
+  const maestroMsg = document.getElementById('maestro-msg');
+  let maestroFilas = null;
+
+  maestroFile.addEventListener('change', (e) => {
+    maestroFilas = null;
+    btnMaestro.disabled = true;
+    const file = e.target.files[0];
+    if (!file) return;
+    mostrar(maestroMsg, 'Leyendo el archivo...');
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const wb = XLSX.read(ev.target.result, { type: 'array' });
+        const hoja = wb.Sheets[wb.SheetNames[0]];
+        const rows = XLSX.utils.sheet_to_json(hoja, { header: 1, defval: '', raw: false });
+        if (rows.length < 2) throw new Error('El archivo no tiene filas.');
+        const headers = rows[0].map(h => (h || '').toString().trim());
+        const faltan = Object.values(COL).filter(c => !headers.includes(c));
+        if (faltan.length) throw new Error('Faltan columnas: ' + faltan.join(', '));
+
+        const iCli = headers.indexOf(COL.cliente);
+        const iCod = headers.indexOf(COL.codigo);
+        const iNom = headers.indexOf(COL.nombre);
+        const iDia = headers.indexOf(COL.dias);
+
+        const mapa = new Map();
+        let sinCliente = 0;
+        for (let i = 1; i < rows.length; i++){
+          const r = rows[i];
+          if (!r || r.length === 0) continue;
+          const cliente = (r[iCli] || '').toString().trim();
+          if (!cliente){ sinCliente++; continue; }
+          const datos = {};
+          headers.forEach((h, j) => { if (h) datos[h] = (r[j] ?? '').toString().trim(); });
+          mapa.set(cliente, {
+            cliente,
+            personal_comercial_codigo: (r[iCod] ?? '').toString().trim() || null,
+            personal_comercial_nombre: (r[iNom] ?? '').toString().trim() || null,
+            dias_maestro: (r[iDia] ?? '').toString().trim() || null,
+            datos
+          });
+        }
+        maestroFilas = [...mapa.values()];
+        const sinPromotor = maestroFilas.filter(f => !f.personal_comercial_codigo || f.personal_comercial_codigo === '0').length;
+        const sinDias = maestroFilas.filter(f => !f.dias_maestro).length;
+        mostrar(maestroMsg,
+          `Listo para cargar: ${maestroFilas.length} clientes.\n` +
+          `Sin promotor: ${sinPromotor}. Sin días de visita: ${sinDias}. Filas sin código de cliente: ${sinCliente}.`);
+        btnMaestro.disabled = false;
+      } catch (err) {
+        mostrar(maestroMsg, 'Error leyendo el archivo: ' + err.message, 'err');
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  });
+
+  btnMaestro.addEventListener('click', async () => {
+    if (!maestroFilas || !maestroFilas.length) return;
+    btnMaestro.disabled = true;
+    mostrar(maestroMsg, 'Cargando...');
+    try {
+      // Inserta/actualiza todo con la misma marca de tiempo y después borra lo que no vino en este archivo.
+      // Si algo falla a mitad, lo anterior no se pierde.
+      const inicio = new Date().toISOString();
+      const filas = maestroFilas.map(f => ({ ...f, actualizado_en: inicio }));
+      for (let i = 0; i < filas.length; i += 1000){
+        const { error } = await sb.from('maestro_clientes').upsert(filas.slice(i, i + 1000), { onConflict: 'cliente' });
+        if (error) throw new Error('lote ' + (i / 1000 + 1) + ': ' + error.message);
+      }
+      const { error: errBorra } = await sb.from('maestro_clientes').delete().lt('actualizado_en', inicio);
+      if (errBorra) throw new Error('al limpiar clientes viejos: ' + errBorra.message);
+      mostrar(maestroMsg, `Maestro cargado: ${filas.length} clientes.`, 'ok');
+    } catch (err) {
+      mostrar(maestroMsg, 'Error cargando el maestro: ' + err.message, 'err');
+    } finally {
+      btnMaestro.disabled = false;
+    }
+  });
+
+  // ==========================================================
+  // Arranque: solo auditor
+  // ==========================================================
+  (async () => {
+    const ok = await esAuditor();
+    document.getElementById(ok ? 'contenido' : 'sin-permiso').classList.remove('hidden');
+  })();
+</script>
+</body>
+</html>
