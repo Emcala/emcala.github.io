@@ -30,7 +30,6 @@
     <span class="file-label" id="file-label">Ningún archivo cargado</span>
     <button class="btn btn-green" id="btn-calc"><i class="fa-solid fa-rotate"></i> Calcular</button>
     <button class="btn btn-outline" id="btn-copy-img"><i class="fa-solid fa-camera"></i> Copiar Foto</button>
-    <button class="btn btn-outline" id="btn-cloud" style="display:none;"><i class="fa-solid fa-cloud-arrow-up"></i> Guardar en la nube</button>
     
     <div id="userBadgeContainer"></div>
   </div>
@@ -85,7 +84,7 @@
 // ==============================
 const SCRIPT_URL = 'https://script.google.com/macros/s/' + 'AKfycbzePqSmRPZhZJ9LPg6dWr50lf_uGvX8Tt09hbwqKiYJVOa8jt85lyGKRReZ-c_OxMcAcg/exec';
 const AUTH_URL   = 'https://script.google.com/macros/s/' + 'AKfycbwQ_cArrrXQ8Z1e07cpTYm62TfLkMo0vbrmWRMrWcP7XUfNeE7gqLz81aSmPQfc7tm82g/exec';
-const CLOUD_URL  = 'https://script.google.com/macros/s/' + 'AKfycbwyNIGLygcCTmkXrbVbFqnLLkt8Z9RRJ34ya1d6TooxEgtiOhahAIY1-2MagjlfNpEJrA/exec';
+// (la nube de Sheets se reemplazó por Supabase)
 
 
 
@@ -129,7 +128,98 @@ const warnBanner = document.getElementById('warn-banner');
 const emptyState = document.getElementById('empty-state');
 const tableWrap = document.getElementById('table-wrap');
 const tbody = document.getElementById('tbody');
-const btnCloud = document.getElementById('btn-cloud');
+const SUPABASE_URL = 'https://tdwdqgtnyqnsigzhhxsl.supabase.co';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRkd2RxZ3RueXFuc2lnemhoeHNsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODMwOTE3NDcsImV4cCI6MjA5ODY2Nzc0N30.aiYnQ3g1HIk1e4G89sODitBqtPlzva_akCz5ruvLw-8';
+const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+// Número de serie de Excel o texto -> YYYY-MM-DD
+function fechaExcel(v){
+  if (v === null || v === undefined || v === '') return null;
+  if (typeof v === 'number'){
+    const d = new Date(Math.round((v - 25569) * 86400000));
+    return isNaN(d) ? null : d.toISOString().slice(0, 10);
+  }
+  const s = v.toString().trim();
+  const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (m) return `${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+}
+
+async function esAuditor(){
+  const { data: sesion } = await supabaseClient.auth.getSession();
+  const uid = sesion && sesion.session ? sesion.session.user.id : null;
+  if (!uid) return false;
+  const { data: perfil } = await supabaseClient.from('perfiles').select('rol, activo').eq('id', uid).single();
+  return !!perfil && perfil.activo === true && perfil.rol === 'auditor';
+}
+
+// Guarda el export (solo PRE) en export_visitas para la semana que empieza en la fecha elegida.
+// Reemplaza esa semana y deja intactas las demás.
+async function guardarExportSupabase(rows, headers){
+  const fecha = dateInput.value;
+  if (!fecha){ showWarn('Elegí la fecha de inicio de la semana antes de cargar el Excel.'); return; }
+  if (!(await esAuditor())){
+    showWarn('Solo el auditor puede guardar el export en la base. Los cálculos se hicieron igual con el Excel.');
+    return;
+  }
+
+  const idx = (n) => headers.indexOf(n);
+  const iCli = idx('cliente'), iRaz = idx('razón social'), iDom = idx('domicilio');
+  const iSub = idx('subcanal'), iPer = idx('periodicidad'), iPot = idx('potencial');
+  const iCpra = idx('ult. cpra'), iModo = idx('modo'), iVnd = idx('vnd');
+  const dIdx = { lu: idx('lu'), ma: idx('ma'), mi: idx('mi'), ju: idx('ju'), vi: idx('vi'), sa: idx('sa'), dom: idx('do') };
+  const txt = (r, i) => (i >= 0 && r[i] !== undefined && r[i] !== null) ? r[i].toString().trim() : null;
+  const esX = (r, k) => dIdx[k] >= 0 && (r[dIdx[k]] || '').toString().trim().toUpperCase() === 'X';
+
+  const mapa = new Map();
+  let mer = 0, sinVnd = 0;
+  for (let i = 1; i < rows.length; i++){
+    const r = rows[i];
+    if (!r || r.length === 0) continue;
+    if ((txt(r, iModo) || '').toUpperCase() === 'MER'){ mer++; continue; }
+    const vnd = normVend(r[iVnd]);
+    if (!vnd){ sinVnd++; continue; }
+    const cliente = txt(r, iCli);
+    if (!cliente) continue;
+    const per = parseInt(txt(r, iPer), 10);
+    mapa.set(cliente + '|' + vnd, {
+      cliente, vnd, modo: 'PRE',
+      razon_social: txt(r, iRaz), domicilio: txt(r, iDom), subcanal: txt(r, iSub),
+      periodicidad: isNaN(per) ? null : per,
+      lu: esX(r,'lu'), ma: esX(r,'ma'), mi: esX(r,'mi'), ju: esX(r,'ju'),
+      vi: esX(r,'vi'), sa: esX(r,'sa'), dom: esX(r,'dom'),
+      ult_compra: iCpra >= 0 ? fechaExcel(r[iCpra]) : null,
+      potencial: txt(r, iPot),
+      fecha_inicio: fecha
+    });
+  }
+  const filas = [...mapa.values()];
+  if (!filas.length){ showError('El Excel no tiene clientes PRE para guardar.'); return; }
+
+  const { error: errDel } = await supabaseClient.from('export_visitas').delete().eq('fecha_inicio', fecha);
+  if (errDel){ showError('No se pudo reemplazar la semana ' + fecha + ': ' + errDel.message); return; }
+  for (let i = 0; i < filas.length; i += 1000){
+    const { error } = await supabaseClient.from('export_visitas').insert(filas.slice(i, i + 1000));
+    if (error){ showError('Error guardando el export (lote ' + (i / 1000 + 1) + '): ' + error.message); return; }
+  }
+  showWarn(`Semana del ${fecha}: se guardaron ${filas.length} clientes PRE. Se descartaron ${mer} MER y ${sinVnd} sin VND.`);
+}
+
+// Conteos por vendedor y día desde Supabase, con el mismo formato que usaba la nube
+async function cargarVisitasSupabase(fecha){
+  const { data, error } = await supabaseClient.rpc('visitas_por_vnd', { p_fecha: fecha });
+  if (error) throw error;
+  const counts = {};
+  (data || []).forEach(r => {
+    const vnd = normVend(r.vnd);
+    const porDia = { LU: r.lu, MA: r.ma, MI: r.mi, JU: r.ju, VI: r.vi, SA: r.sa, DO: r.dom };
+    Object.keys(porDia).forEach(k => {
+      const n = Number(porDia[k]) || 0;
+      if (n > 0){ counts[vnd] = counts[vnd] || {}; counts[vnd][k] = n; }
+    });
+  });
+  return { ok: true, visitCounts: counts };
+}
 
 function setToday(){
   const d = new Date();
@@ -351,8 +441,8 @@ fileInput.addEventListener('change', (e) => {
         });
       }
       clearError();
-      btnCloud.style.display = 'flex'; // Mostrar botón de nube al parsear localmente
       calcular();
+      guardarExportSupabase(rows, headers).catch(err => console.error(err));
     }catch(err){
       showError('Error leyendo el Excel: ' + err.message);
       console.error(err);
@@ -364,49 +454,6 @@ fileInput.addEventListener('change', (e) => {
 document.getElementById('btn-upload').addEventListener('click', () => fileInput.click());
 document.getElementById('btn-calc').addEventListener('click', () => calcular());
 dateInput.addEventListener('change', () => calcular());
-
-// ==============================
-// GUARDAR EN LA NUBE
-// ==============================
-btnCloud.addEventListener('click', async () => {
-  if (!hasVisitCounts()) return;
-  
-  if (CLOUD_URL === 'PEGAR_AQUI_LA_URL_DEL_NUEVO_SCRIPT') {
-    showError('Debes configurar CLOUD_URL en el código con la URL del nuevo script de Apps Script.');
-    return;
-  }
-
-  btnCloud.disabled = true;
-  const origHtml = btnCloud.innerHTML;
-  btnCloud.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Guardando...';
-  
-  try {
-    const payload = { action: 'saveVisits', visitCounts: visitCounts };
-    const response = await fetch(CLOUD_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(payload)
-    });
-    
-    const result = await response.json();
-    if (result.ok) {
-      btnCloud.innerHTML = '<i class="fa-solid fa-check"></i> Guardado en la nube';
-      btnCloud.classList.replace('btn-outline', 'btn-green');
-      setTimeout(() => {
-        btnCloud.style.display = 'none';
-        btnCloud.classList.replace('btn-green', 'btn-outline');
-        btnCloud.innerHTML = origHtml;
-        btnCloud.disabled = false;
-      }, 3000);
-    } else {
-      throw new Error(result.error || 'Error desconocido');
-    }
-  } catch(err) {
-    showError('Error al guardar en la nube: ' + err.message);
-    btnCloud.innerHTML = origHtml;
-    btnCloud.disabled = false;
-  }
-});
 
 // ==============================
 // CALCULO PRINCIPAL
@@ -610,11 +657,10 @@ async function init() {
       ventasPrefetch.promise.catch(() => {}); // evita "unhandled rejection" si nunca se consume
     }
 
-    // Nube con reintentos (Apps Script devuelve errores intermitentes).
-    // Esta promesa NO se corta por timeout: si llega tarde igual se aplica (ver abajo).
-    const cloudFull = (CLOUD_URL !== 'PEGAR_AQUI_LA_URL_DEL_NUEVO_SCRIPT')
-      ? fetchJsonRetry(CLOUD_URL, undefined, 3).catch(err => {
-          console.warn("No se pudo cargar de la nube:", err);
+    // Visitas desde Supabase (semana que contiene la fecha elegida)
+    const cloudFull = dateStr
+      ? cargarVisitasSupabase(dateStr).catch(err => {
+          console.warn("No se pudo cargar las visitas desde Supabase:", err);
           return null;
         })
       : Promise.resolve(null);
@@ -627,7 +673,7 @@ async function init() {
       if (!result || !result.ok || Object.keys(counts).length === 0) return;
       cloudApplied = true;
       visitCounts = counts;
-      fileLabel.textContent = "Datos cargados desde la nube";
+      fileLabel.textContent = "Datos cargados desde la base";
       await calcular();
     };
 
