@@ -130,7 +130,7 @@ const tableWrap = document.getElementById('table-wrap');
 const tbody = document.getElementById('tbody');
 const SUPABASE_URL = 'https://tdwdqgtnyqnsigzhhxsl.supabase.co';
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRkd2RxZ3RueXFuc2lnemhoeHNsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODMwOTE3NDcsImV4cCI6MjA5ODY2Nzc0N30.aiYnQ3g1HIk1e4G89sODitBqtPlzva_akCz5ruvLw-8';
-const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const supabaseClient = EmcalaAuth.getSupabase();
 
 // Número de serie de Excel o texto -> YYYY-MM-DD
 function fechaExcel(v){

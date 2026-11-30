@@ -245,15 +245,21 @@ const EmcalaAuth = (() => {
   const SB_ANON_AUTH = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRkd2RxZ3RueXFuc2lnemhoeHNsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODMwOTE3NDcsImV4cCI6MjA5ODY2Nzc0N30.aiYnQ3g1HIk1e4G89sODitBqtPlzva_akCz5ruvLw-8';
   let _sbClient = null;
 
+  // Un único cliente de Supabase por página (evita "Multiple GoTrueClient instances")
+  function getSupabase() {
+    if (!_sbClient && window.supabase) {
+      _sbClient = window.supabase.createClient(SB_URL_AUTH, SB_ANON_AUTH);
+    }
+    return _sbClient;
+  }
+
   // Devuelve el access_token vigente (supabase-js lo renueva si venció).
   // Fallback: el token guardado en la sesión legacy.
   async function getAccessToken() {
     try {
-      if (!_sbClient && window.supabase) {
-        _sbClient = window.supabase.createClient(SB_URL_AUTH, SB_ANON_AUTH);
-      }
-      if (_sbClient) {
-        const { data } = await _sbClient.auth.getSession();
+      const sb = getSupabase();
+      if (sb) {
+        const { data } = await sb.auth.getSession();
         if (data && data.session && data.session.access_token) return data.session.access_token;
       }
       const s = getSession();
@@ -308,6 +314,7 @@ const EmcalaAuth = (() => {
   // ── API PÚBLICA ────────────────────────────────────────────
 
   return {
+    getSupabase,
     requireLogin,
     requireRole,
     hasRole,
