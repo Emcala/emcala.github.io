@@ -697,8 +697,10 @@
     let promotorClientesDia = null;
     const TITULO_LISTA_BASE = 'Todos los promotores';
 
-    function hoyBA() {
-      return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
+    // Día que muestra el botón Clientes: el del selector de fecha (o hoy si está vacío)
+    function diaSeleccionado() {
+      const v = document.getElementById('fecha-recorrido')?.value;
+      return v || new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
     }
 
     function quitarClientesDia() {
@@ -719,7 +721,7 @@
       const titulo = document.getElementById('titulo-lista');
       titulo.textContent = 'Cargando clientes de ' + nombre + '...';
 
-      const { data, error } = await supabaseClient.rpc('ruta_del_dia', { p_fecha: hoyBA() });
+      const { data, error } = await supabaseClient.rpc('ruta_del_dia', { p_fecha: diaSeleccionado() });
       if (error) {
         console.error('Error leyendo ruta_del_dia:', error.message);
         titulo.textContent = 'No se pudo cargar los clientes';
@@ -744,8 +746,8 @@
         map.fitBounds(L.latLngBounds(filas.map((f) => [f.lat, f.lng])), { padding: [40, 40] });
       }
       titulo.textContent = filas.length
-        ? `${nombre}: ${filas.length} clientes para hoy`
-        : `${nombre}: sin clientes para hoy`;
+        ? `${nombre}: ${filas.length} clientes del ${diaSeleccionado()}`
+        : `${nombre}: sin clientes del ${diaSeleccionado()}`;
       renderizarListaLateral();
     }
 
