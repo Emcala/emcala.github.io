@@ -224,6 +224,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="../emcala-auth.js"></script>
+  <script src="../emcala-dates.js"></script>
   <script>
     // Helper de escape HTML (usa EmcalaAuth.escapeHtml con fallback defensivo)
     const esc = (v) => (typeof EmcalaAuth !== 'undefined' && typeof EmcalaAuth.escapeHtml === 'function')
@@ -259,6 +260,8 @@
     let promotorSeleccionado = null;
     let intervaloRefresco = null;
     let listaPromotoresCompleta = [];
+    // Planificador (GAS): solo se usa para saber quién compró en el mes (misma fuente que Zonas Surcala)
+    const PLANIFICADOR_URL = 'https://script.google.com/macros/s/AKfycbzePqSmRPZhZJ9LPg6dWr50lf_uGvX8Tt09hbwqKiYJVOa8jt85lyGKRReZ-c_OxMcAcg/exec';
     let modoSupervisores = false;       // solo auditor: vista de supervisores
     let supervisorSeleccionado = null;  // login del supervisor elegido en esa vista
 
@@ -730,25 +733,70 @@
       // Si mientras tanto tocaron otro promotor, no pisamos la selección nueva
       if (promotorClientesDia !== nombre) return;
 
+      const dia = diaSeleccionado();
       const filas = (data || []).filter((f) => f.vnd === String(vend));
+      const comprados = await codigosCompradosDelMes(dia);
+      if (promotorClientesDia !== nombre) return;
+
       capaClientesDia = L.layerGroup().addTo(map);
+      let nCompraron = 0;
       filas.forEach((f) => {
+        // compro: true/false según el Planificador; null si no hay datos de compra
+        const compro = comprados ? comprados.has(normCodigo(f.cliente)) : null;
+        if (compro) nCompraron++;
+        const color = compro ? '#10b981' : (compro === null ? '#20b2aa' : '#94a3b8');
+        const estadoCompra = compro === null
+          ? 'Compra: sin datos del Planificador'
+          : (compro ? 'Compró cerveza o NABS en el mes' : 'No compró en el mes');
         L.circleMarker([f.lat, f.lng], {
-          radius: 6, color: '#0d6e6e', fillColor: '#20b2aa', fillOpacity: 0.9, weight: 1
+          radius: 6, color: '#0d6e6e', fillColor: color, fillOpacity: 0.95, weight: 1
         }).bindPopup(
           `<strong>${esc(f.razon_social || '')}</strong><br>` +
           `${esc(f.domicilio || '')}<br>` +
           `Cliente ${esc(f.cliente)}${f.subcanal ? ' · ' + esc(f.subcanal) : ''}<br>` +
-          `Periodicidad: ${f.periodicidad ?? '-'}`
+          `Periodicidad: ${f.periodicidad ?? '-'}<br>` +
+          `${estadoCompra}`
         ).addTo(capaClientesDia);
       });
       if (filas.length) {
         map.fitBounds(L.latLngBounds(filas.map((f) => [f.lat, f.lng])), { padding: [40, 40] });
       }
+      const resumenCompra = comprados === null ? '' : ` · ${nCompraron} compraron en el mes`;
       titulo.textContent = filas.length
-        ? `${nombre}: ${filas.length} clientes del ${diaSeleccionado()}`
-        : `${nombre}: sin clientes del ${diaSeleccionado()}`;
+        ? `${nombre}: ${filas.length} clientes del ${dia}${resumenCompra}`
+        : `${nombre}: sin clientes del ${dia}`;
       renderizarListaLateral();
+    }
+
+    // Normaliza un código de cliente para cruzar Planificador <-> ruta
+    function normCodigo(v) {
+      let s = String(v ?? '').trim();
+      if (/^\d+\.0+$/.test(s)) s = s.split('.')[0];
+      if (/^\d+$/.test(s)) s = String(parseInt(s, 10));
+      return s.toUpperCase();
+    }
+
+    // Clientes que compraron (cerveza o NABS) en el mes comercial del día, desde el Planificador.
+    // Es la misma fuente que usa el mapa de Zonas Surcala. Devuelve null si no se pudo consultar.
+    async function codigosCompradosDelMes(dia) {
+      try {
+        const cMonth = (typeof getCommercialMonth === 'function') ? getCommercialMonth(dia) : dia.slice(0, 7);
+        const url = await EmcalaAuth.conToken(`${PLANIFICADOR_URL}?req=cobertura&cMonth=${cMonth}&_t=${Date.now()}`);
+        const res = await fetch(url, { cache: 'no-store' });
+        const json = JSON.parse(await res.text());
+        if (!json || json.status !== 'success') return null;
+        const set = new Set();
+        Object.values(json.promotores || {}).forEach((p) => {
+          [...(p.clientIds || []), ...(p.clientIdsNabs || [])].forEach((id) => {
+            const n = normCodigo(id);
+            if (n) set.add(n);
+          });
+        });
+        return set;
+      } catch (e) {
+        console.error('Planificador (compras):', e.message);
+        return null;
+      }
     }
 
     function renderizarListaLateral() {
