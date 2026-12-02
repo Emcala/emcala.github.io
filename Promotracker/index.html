@@ -897,9 +897,24 @@
           porLogin.set(p.supervisor_login, p.supervisor_nombre || p.supervisor_login);
         }
       });
-      const online = new Set(ultimasPosiciones.filter((p) => p.tipo === 'supervisor').map((p) => p.usuario));
-      // Supervisores online que no tienen promotores asignados: se agregan con su login como nombre
-      online.forEach((login) => { if (login && !porLogin.has(login)) porLogin.set(login, login); });
+      // Los supervisores transmiten con su código de GPS (ej. SDVKT27), que puede no ser el login de
+      // promotores. Se unen al supervisor real por nombre (SUPERVISOR_NOMBRES) para no duplicar filas.
+      const online = new Set();
+      ultimasPosiciones.filter((p) => p.tipo === 'supervisor').forEach((p) => {
+        const usuario = p.usuario;
+        if (!usuario) return;
+        const nombreReal = SUPERVISOR_NOMBRES[usuario];
+        const canonico = nombreReal ? [...porLogin.entries()].find(([, n]) => n === nombreReal) : null;
+        if (canonico) {
+          online.add(canonico[0]);
+        } else if (nombreReal) {
+          porLogin.set(usuario, nombreReal);
+          online.add(usuario);
+        } else {
+          if (!porLogin.has(usuario)) porLogin.set(usuario, usuario);
+          online.add(usuario);
+        }
+      });
       const lista = [...porLogin.entries()].sort((a, b) => a[1].localeCompare(b[1]));
 
       cont.innerHTML = '';
