@@ -722,16 +722,6 @@
       cargarClientesDelDia(nombre, info ? info.vend_codigo : null);
     }
 
-    // Botón Clientes: alterna (si ya están mostrados, los oculta)
-    async function mostrarClientesDelDia(nombre, vend) {
-      if (promotorClientesDia === nombre) {
-        quitarClientesDia();
-        renderizarListaLateral();
-        return;
-      }
-      return cargarClientesDelDia(nombre, vend);
-    }
-
     // Muestra los clientes del día del promotor (sin alternar); lo usa también el click en el promotor
     async function cargarClientesDelDia(nombre, vend) {
       quitarClientesDia();
@@ -856,13 +846,8 @@
             <div>${esc(nombre)}</div>
             ${subtagSup}
           </div>
-          <button class="btn-clientes-dia" style="font-size:10px; padding:2px 6px; margin-right:6px; cursor:pointer;">Clientes</button>
           <div class="hora">${item ? esc(item.hora) : ''}</div>
         `;
-        div.querySelector('.btn-clientes-dia').onclick = (ev) => {
-          ev.stopPropagation();
-          mostrarClientesDelDia(nombre, infoProm.vend_codigo);
-        };
         div.onclick = () => {
           if (item) {
             map.setView([item.lat, item.lng], 15);
@@ -938,7 +923,6 @@
           div.innerHTML = `
             <div class="dot ${onlineProm.has(nombre) ? 'online' : 'offline'}"></div>
             <div class="nombre">${esc(nombre)}</div>
-            <button class="btn-clientes-dia" style="font-size:10px; padding:2px 6px; margin-right:6px; cursor:pointer;">Clientes</button>
           `;
           div.onclick = () => {
             const marker = marcadoresPromotores[nombre];
@@ -948,10 +932,6 @@
             }
             seleccionarPromotor(nombre);
             if (esMobile()) toggleSidebar(false);
-          };
-          div.querySelector('.btn-clientes-dia').onclick = (ev) => {
-            ev.stopPropagation();
-            mostrarClientesDelDia(nombre, infoProm.vend_codigo);
           };
           cont.appendChild(div);
         });
