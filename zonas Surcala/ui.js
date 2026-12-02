@@ -1186,7 +1186,7 @@ const UI = {
                         MapManager.renderAll();
                         this.applyClientFilters();
                     }
-                    alert(`Base general actualizada en la nube.\n\nClientes cargados: ${res.total}\nCon coordenadas válidas: ${res.conCoords}`);
+                    alert(`Base general actualizada en la nube.\n\nClientes activos cargados: ${res.total}\nCon coordenadas válidas: ${res.conCoords}\nAnulados apartados (no van al mapa ni a Supabase): ${res.anulados}`);
                 } catch (err) {
                     alert('No se pudo actualizar la base en la nube:\n' + err.message);
                 } finally {

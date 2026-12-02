@@ -334,8 +334,10 @@ const DataService = {
         // Asegurar sesión activa en Supabase antes del RPC
         await this._simAuth();
 
+        // Se guardan solo clientes activos: los anulados no llegan a Supabase ni al mapa
+        const anulados = (this.clientesAnulados || []).length;
         const { data, error } = await supabaseClient.rpc('actualizar_base_zonas_surcala', {
-            p_csv_text: csvText,
+            p_csv_text: this.csvClientesActivos(parsed),
             p_total: parsed.length
         });
         if (error) throw new Error(error.message || 'Error al guardar en Supabase');
@@ -351,7 +353,7 @@ const DataService = {
         if (this.getEscenario().activo) {
             this.aplicarEscenario();
         }
-        return { total: parsed.length, conCoords };
+        return { total: parsed.length, conCoords, anulados };
     },
 
     // Convierte CSV (delimitador ';', ',' o tab) al formato que espera processRawClients().
@@ -388,12 +390,15 @@ const DataService = {
             promotor: pos(['promotor']),
             supervisor: pos(['supervisor', 'spv'])
         };
+        const idxAnulado = pos(['anulado']);
         const faltantes = Object.entries(esperadas).filter(([, idx]) => idx === -1).map(([k]) => k);
         if (faltantes.length > 0) {
             console.warn('[Zonas Surcala] Columnas faltantes en el CSV (llegarán vacías): ' + faltantes.join(', '));
         }
 
+        // Activos van al mapa y a Supabase; anulados quedan identificados aparte (this.clientesAnulados)
         const out = [];
+        const anulados = [];
         for (let i = idxHeader + 1; i < filas.length; i++) {
             const fila = filas[i];
             const obj = {};
@@ -401,9 +406,29 @@ const DataService = {
                 const j = esperadas[campo];
                 obj[campo] = (j >= 0 && fila[j] !== undefined) ? String(fila[j]).trim() : '';
             }
-            if (obj.codigo || obj.razon_social) out.push(obj);
+            if (!obj.codigo && !obj.razon_social) continue;
+            const valorAnulado = idxAnulado >= 0 && fila[idxAnulado] !== undefined ? fila[idxAnulado] : '';
+            if (this.esAnulado(valorAnulado)) anulados.push(obj);
+            else out.push(obj);
         }
+        this.clientesAnulados = anulados;
         return out;
+    },
+
+    // Anulado = columna "anulado" con cualquier valor que no sea vacío / no / 0 / false
+    esAnulado(valor) {
+        const n = String(valor || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
+            .toLowerCase().replace(/\s+/g, ' ').trim();
+        return n !== '' && !['no', 'n', '0', 'false'].includes(n);
+    },
+
+    // CSV de clientes activos con el formato que lee parseClientesCsv (sin columna anulado)
+    csvClientesActivos(clientes) {
+        const cab = ['codigo', 'razon_social', 'direccion', 'zona', 'vendedor', 'localidad', 'Latitud', 'Longitud', 'Dia de visita', 'Promotor', 'Supervisor'];
+        const campos = ['codigo', 'razon_social', 'direccion', 'zona', 'vendedor', 'localidad', 'latitud', 'longitud', 'frecuencia', 'promotor', 'supervisor'];
+        const lineas = [cab.join(';')];
+        clientes.forEach(c => lineas.push(campos.map(k => this._csvCell(c[k])).join(';')));
+        return lineas.join('\r\n');
     },
 
     buildStructure(rawClients) {
