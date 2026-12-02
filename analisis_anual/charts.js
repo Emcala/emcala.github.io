@@ -393,15 +393,19 @@ function compRenderObj(api, p) {
         return;
       }
     }
-    // Dentro de la barra sólo si entra en alto y en ancho; si no, va arriba
-    if (!g.b.obj && g.h >= px * 1.2 + 8 && w <= g.bw - 2) {
+    // Meses: el número va dentro de la barra, arriba (igual que CCC comparativa).
+    // Sólo se achica lo necesario si no entra en el ancho de la barra.
+    let fitPx = px;
+    if (!g.b.obj) while (fitPx > 9 && compTxtW(g.b.lbl, fitPx) + 2 > g.bw - 2) fitPx--;
+    const wFit = compTxtW(g.b.lbl, fitPx) + 2;
+    if (!g.b.obj && g.h >= fitPx * 1.2 + 8) {
       const y  = g.top + 4;
       els.push({ type:'text', style:{
         text:g.b.lbl, x:g.cx, y, fill:g.b.txt,
         textAlign:'center', textVerticalAlign:'top',
-        font:`bold ${px}px "Barlow Condensed", sans-serif`
+        font:`bold ${fitPx}px "Barlow Condensed", sans-serif`
       }});
-      boxes.push({x1:g.cx - w/2, y1:y, x2:g.cx + w/2, y2:y + px * 1.2});
+      boxes.push({x1:g.cx - wFit/2, y1:y, x2:g.cx + wFit/2, y2:y + fitPx * 1.2});
     } else {
       outside.push(g);
     }
