@@ -1039,9 +1039,22 @@
           colorRecorrido = obtenerColorSupervisor(infoP.supervisor_nombre, infoP.supervisor_login);
         }
       }
-      const puntos = limpiarRecorrido(data).map((p) => [p.lat, p.lng]);
+      const limpios = limpiarRecorrido(data);
+      const puntos = limpios.map((p) => [p.lat, p.lng]);
       capaRecorrido = L.layerGroup().addTo(map);
-      L.polyline(puntos, { color: colorRecorrido, weight: 4, opacity: 0.85 }).addTo(capaRecorrido);
+      // Tramos con GPS: línea sólida. Saltos largos (hubo un hueco sin transmitir): punteado gris,
+      // para no dibujar un camino que no se registró.
+      for (let i = 0; i < limpios.length - 1; i++) {
+        const a = limpios[i], b = limpios[i + 1];
+        const seg = [[a.lat, a.lng], [b.lat, b.lng]];
+        if (velocidadKmh(a, b) > 30) {
+          L.polyline(seg, { color: '#9ca3af', weight: 3, opacity: 0.9, dashArray: '6 6' })
+            .bindTooltip('Sin GPS: ' + distanciaKmGps(a, b).toFixed(1) + ' km entre dos transmisiones')
+            .addTo(capaRecorrido);
+        } else {
+          L.polyline(seg, { color: colorRecorrido, weight: 4, opacity: 0.85 }).addTo(capaRecorrido);
+        }
+      }
       puntos.forEach((p) => {
         L.circleMarker(p, { radius: 4, color: colorRecorrido, fillOpacity: 1 }).addTo(capaRecorrido);
       });
@@ -1062,15 +1075,16 @@
       return 2 * R * Math.asin(Math.sqrt(h));
     }
 
+    function velocidadKmh(a, b) {
+      const horas = (new Date(b.registrado_en) - new Date(a.registrado_en)) / 3600000;
+      return horas > 0 ? distanciaKmGps(a, b) / horas : 0;
+    }
+
     function limpiarRecorrido(filas) {
-      const velocidad = (a, b) => {
-        const horas = (new Date(b.registrado_en) - new Date(a.registrado_en)) / 3600000;
-        return horas > 0 ? distanciaKmGps(a, b) / horas : 0;
-      };
       return filas.filter((p, i) => {
         const prev = filas[i - 1], next = filas[i + 1];
         if (!prev || !next) return true;
-        return !(velocidad(prev, p) > 60 && velocidad(p, next) > 60);
+        return !(velocidadKmh(prev, p) > 60 && velocidadKmh(p, next) > 60);
       });
     }
 
