@@ -713,12 +713,18 @@
       if (titulo && !modoSupervisores) titulo.textContent = TITULO_LISTA_BASE;
     }
 
+    // Botón Clientes: alterna (si ya están mostrados, los oculta)
     async function mostrarClientesDelDia(nombre, vend) {
       if (promotorClientesDia === nombre) {
         quitarClientesDia();
         renderizarListaLateral();
         return;
       }
+      return cargarClientesDelDia(nombre, vend);
+    }
+
+    // Muestra los clientes del día del promotor (sin alternar); lo usa también el click en el promotor
+    async function cargarClientesDelDia(nombre, vend) {
       quitarClientesDia();
       promotorClientesDia = nombre;
       const titulo = document.getElementById('titulo-lista');
@@ -854,6 +860,7 @@
             marcadoresPromotores[nombre].openPopup();
           }
           verRecorrido(nombre);
+          cargarClientesDelDia(nombre, infoProm.vend_codigo);
           if (esMobile()) toggleSidebar(false);
         };
         cont.appendChild(div);
@@ -931,6 +938,7 @@
               map.setView(marker.getLatLng(), 15);
               marker.openPopup();
             }
+            cargarClientesDelDia(nombre, infoProm.vend_codigo);
             if (esMobile()) toggleSidebar(false);
           };
           div.querySelector('.btn-clientes-dia').onclick = (ev) => {
