@@ -735,7 +735,7 @@
 
       const dia = diaSeleccionado();
       const filas = (data || []).filter((f) => f.vnd === String(vend));
-      const comprados = await codigosCompradosDelMes(dia);
+      const comprados = await codigosCompradosDelDia(dia);
       if (promotorClientesDia !== nombre) return;
 
       capaClientesDia = L.layerGroup().addTo(map);
@@ -747,7 +747,7 @@
         const color = compro ? '#10b981' : (compro === null ? '#20b2aa' : '#94a3b8');
         const estadoCompra = compro === null
           ? 'Compra: sin datos del Planificador'
-          : (compro ? 'Compró cerveza o NABS en el mes' : 'No compró en el mes');
+          : (compro ? 'Compró cerveza o NABS ese día' : 'No compró ese día');
         L.circleMarker([f.lat, f.lng], {
           radius: 6, color: '#0d6e6e', fillColor: color, fillOpacity: 0.95, weight: 1
         }).bindPopup(
@@ -761,7 +761,7 @@
       if (filas.length) {
         map.fitBounds(L.latLngBounds(filas.map((f) => [f.lat, f.lng])), { padding: [40, 40] });
       }
-      const resumenCompra = comprados === null ? '' : ` · ${nCompraron} compraron en el mes`;
+      const resumenCompra = comprados === null ? '' : ` · ${nCompraron} compraron ese día`;
       titulo.textContent = filas.length
         ? `${nombre}: ${filas.length} clientes del ${dia}${resumenCompra}`
         : `${nombre}: sin clientes del ${dia}`;
@@ -776,12 +776,12 @@
       return s.toUpperCase();
     }
 
-    // Clientes que compraron (cerveza o NABS) en el mes comercial del día, desde el Planificador.
-    // Es la misma fuente que usa el mapa de Zonas Surcala. Devuelve null si no se pudo consultar.
-    async function codigosCompradosDelMes(dia) {
+    // Clientes que compraron (cerveza o NABS) ESE día, desde el Planificador (filas de KPIs por fecha).
+    // Devuelve null si no se pudo consultar.
+    async function codigosCompradosDelDia(dia) {
       try {
         const cMonth = (typeof getCommercialMonth === 'function') ? getCommercialMonth(dia) : dia.slice(0, 7);
-        const url = await EmcalaAuth.conToken(`${PLANIFICADOR_URL}?req=cobertura&cMonth=${cMonth}&_t=${Date.now()}`);
+        const url = await EmcalaAuth.conToken(`${PLANIFICADOR_URL}?req=cobertura&cMonth=${cMonth}&fecha=${dia}&_t=${Date.now()}`);
         const res = await fetch(url, { cache: 'no-store' });
         const json = JSON.parse(await res.text());
         if (!json || json.status !== 'success') return null;
