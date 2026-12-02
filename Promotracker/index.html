@@ -729,7 +729,12 @@
       const titulo = document.getElementById('titulo-lista');
       titulo.textContent = 'Cargando clientes de ' + nombre + '...';
 
-      const { data, error } = await supabaseClient.rpc('ruta_del_dia', { p_fecha: diaSeleccionado() });
+      // Ruta (Supabase) y compras del día (Planificador) se piden en paralelo
+      const dia = diaSeleccionado();
+      const [{ data, error }, comprados] = await Promise.all([
+        supabaseClient.rpc('ruta_del_dia', { p_fecha: dia }),
+        codigosCompradosDelDia(dia)
+      ]);
       if (error) {
         console.error('Error leyendo ruta_del_dia:', error.message);
         titulo.textContent = 'No se pudo cargar los clientes';
@@ -738,10 +743,7 @@
       // Si mientras tanto tocaron otro promotor, no pisamos la selección nueva
       if (promotorClientesDia !== nombre) return;
 
-      const dia = diaSeleccionado();
       const filas = (data || []).filter((f) => f.vnd === String(vend));
-      const comprados = await codigosCompradosDelDia(dia);
-      if (promotorClientesDia !== nombre) return;
 
       capaClientesDia = L.layerGroup().addTo(map);
       let nCompraron = 0;
@@ -783,7 +785,19 @@
 
     // Clientes que compraron (cerveza o NABS) ESE día, desde el Planificador (filas de KPIs por fecha).
     // Devuelve null si no se pudo consultar.
-    async function codigosCompradosDelDia(dia) {
+    // Cache en memoria por día (5 min): el segundo click del mismo día no vuelve a consultar el Planificador
+    const comprasDiaCache = new Map();
+    function codigosCompradosDelDia(dia) {
+      const previo = comprasDiaCache.get(dia);
+      if (previo && Date.now() - previo.t < 5 * 60 * 1000) return previo.promesa;
+      const promesa = consultarCompradosDelDia(dia);
+      comprasDiaCache.set(dia, { t: Date.now(), promesa });
+      // Si falló, no dejamos el error en cache
+      promesa.then((r) => { if (r === null) comprasDiaCache.delete(dia); });
+      return promesa;
+    }
+
+    async function consultarCompradosDelDia(dia) {
       try {
         const cMonth = (typeof getCommercialMonth === 'function') ? getCommercialMonth(dia) : dia.slice(0, 7);
         const url = await EmcalaAuth.conToken(`${PLANIFICADOR_URL}?req=cobertura&cMonth=${cMonth}&fecha=${dia}&_t=${Date.now()}`);
@@ -1078,6 +1092,7 @@
     }
 
     document.getElementById('fecha-recorrido').addEventListener('change', () => {
+      codigosCompradosDelDia(diaSeleccionado()); // precarga la compra del nuevo día
       if (promotorSeleccionado) {
         verRecorrido(promotorSeleccionado);
       } else {
