@@ -648,6 +648,7 @@
         } else {
           const marker = L.marker([item.lat, item.lng], { icon: crearIcono(item) }).addTo(map);
           marker.bindPopup(popupHtml);
+          if (item.tipo === 'promotor') marker.on('click', () => seleccionarPromotor(item.nombre));
           marcadoresPromotores[clave] = marker;
         }
       });
@@ -680,6 +681,7 @@
         } else {
           const marker = L.marker([item.lat, item.lng], { icon: crearIconoDesconectado(conAlerta, item) }).addTo(map);
           marker.bindPopup(popupHtml);
+          marker.on('click', () => seleccionarPromotor(item.nombre));
           marcadoresPromotores[clave] = marker;
         }
       });
@@ -711,6 +713,13 @@
       promotorClientesDia = null;
       const titulo = document.getElementById('titulo-lista');
       if (titulo && !modoSupervisores) titulo.textContent = TITULO_LISTA_BASE;
+    }
+
+    // Click en un promotor (lista o mapa): muestra su recorrido del día y sus clientes del día
+    function seleccionarPromotor(nombre) {
+      const info = listaPromotoresCompleta.find((p) => p.nombre === nombre);
+      verRecorrido(nombre);
+      cargarClientesDelDia(nombre, info ? info.vend_codigo : null);
     }
 
     // Botón Clientes: alterna (si ya están mostrados, los oculta)
@@ -859,8 +868,7 @@
             map.setView([item.lat, item.lng], 15);
             marcadoresPromotores[nombre].openPopup();
           }
-          verRecorrido(nombre);
-          cargarClientesDelDia(nombre, infoProm.vend_codigo);
+          seleccionarPromotor(nombre);
           if (esMobile()) toggleSidebar(false);
         };
         cont.appendChild(div);
@@ -938,7 +946,7 @@
               map.setView(marker.getLatLng(), 15);
               marker.openPopup();
             }
-            cargarClientesDelDia(nombre, infoProm.vend_codigo);
+            seleccionarPromotor(nombre);
             if (esMobile()) toggleSidebar(false);
           };
           div.querySelector('.btn-clientes-dia').onclick = (ev) => {
