@@ -38,6 +38,9 @@ document.addEventListener('DOMContentLoaded', () => {
         // Base de heladeras (EDF) desde Supabase; nunca bloquea el mapa
         await DataService.loadHeladeras();
 
+        // Potenciales (no clientes) desde Supabase; nunca bloquea el mapa
+        await DataService.loadNoClientes();
+
         // Render UI
         UI.renderUI();
 

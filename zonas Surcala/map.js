@@ -704,6 +704,41 @@ const MapManager = {
         body.appendChild(heladerasWrap);
         this.updateHeladerasStatus();
 
+        // Capa Potenciales (negocios que no compran): toggle + estado
+        const noCliWrap = document.createElement('div');
+        noCliWrap.className = 'layer-panel-venta';
+
+        const nRow = document.createElement('label');
+        nRow.className = 'layer-panel-row layer-panel-toggle';
+        nRow.title = 'Negocios que no compran, potenciales clientes';
+        const nIcon = document.createElement('i');
+        nIcon.className = 'fas fa-user-plus layer-panel-icon';
+        const nLabel = document.createElement('span');
+        nLabel.className = 'layer-panel-label';
+        nLabel.textContent = 'Potenciales';
+        const nSwitch = document.createElement('span');
+        nSwitch.className = 'layer-panel-switch';
+        const nCb = document.createElement('input');
+        nCb.type = 'checkbox';
+        nCb.id = 'floating-show-noclientes';
+        nCb.checked = localStorage.getItem('surcala_noclientes_visible') === '1';
+        const nSlider = document.createElement('span');
+        nSlider.className = 'layer-panel-slider';
+        nSwitch.appendChild(nCb);
+        nSwitch.appendChild(nSlider);
+        nRow.appendChild(nIcon);
+        nRow.appendChild(nLabel);
+        nRow.appendChild(nSwitch);
+        nCb.onchange = () => this.setNoClientesVisible(nCb.checked);
+        noCliWrap.appendChild(nRow);
+
+        const nStatus = document.createElement('div');
+        nStatus.id = 'noclientes-status';
+        nStatus.className = 'layer-panel-status';
+        noCliWrap.appendChild(nStatus);
+
+        body.appendChild(noCliWrap);
+
         // Leyenda única al final: ■ CCC (verde) · ■ CNC (rojo)
         const legend = document.createElement('div');
         legend.id = 'ccc-cnc-legend';
@@ -739,10 +774,10 @@ const MapManager = {
 
     clearAll() {
         if (!this.map || !this.isLoaded) return;
-        const layers = ['clients-heladeras', 'clients-points', 'promoter-zones-line', 'promoter-zones-fill', 'custom-zones-line', 'custom-zones-fill'];
+        const layers = ['clients-heladeras', 'clients-points', 'noclientes-points', 'promoter-zones-line', 'promoter-zones-fill', 'custom-zones-line', 'custom-zones-fill'];
         layers.forEach(l => { if (this.map.getLayer(l)) this.map.removeLayer(l); });
 
-        const sources = ['clients', 'promoter-zones', 'custom-zones'];
+        const sources = ['clients', 'promoter-zones', 'custom-zones', 'noclientes'];
         sources.forEach(s => { if (this.map.getSource(s)) this.map.removeSource(s); });
     },
 
@@ -842,6 +877,9 @@ const MapManager = {
 
         // Capa de heladeras (estrella) sobre el mismo source de clientes
         this.addHeladerasLayer();
+
+        // Capa Potenciales (no clientes): puntos propios, encima de los clientes
+        this.addNoClientesLayer();
 
 
         if (clientFeatures.length > 0 && !this._hasAutoCentered) {
@@ -1402,7 +1440,16 @@ ${stats.especiales.map(e => `                                <span><i class="fas
 
     // Abre el popup del cliente más cercano al punto tocado (p = {x, y} en píxeles del mapa)
     openClientAt(p, recenter = true) {
-        if (!this.map || !this.map.getLayer('clients-points')) return;
+        if (!this.map) return;
+        // Un potencial (no cliente) tiene prioridad si el toque cae sobre su punto
+        if (this.isNoClientesVisible() && this.map.getLayer('noclientes-points')) {
+            const nf = this.map.queryRenderedFeatures(
+                [[p.x - 10, p.y - 10], [p.x + 10, p.y + 10]],
+                { layers: ['noclientes-points'] }
+            );
+            if (nf && nf.length) { this.openNoClientePopup(nf[0], recenter); return; }
+        }
+        if (!this.map.getLayer('clients-points')) return;
         const r = 16;
         const capas = ['clients-points'];
         if (this.map.getLayer('clients-heladeras')) capas.push('clients-heladeras');
@@ -1437,6 +1484,104 @@ ${stats.especiales.map(e => `                                <span><i class="fas
                 center: best.geometry.coordinates,
                 duration: 300
             });
+        }
+    },
+
+    // ── Potenciales (no clientes) ──
+    addNoClientesLayer() {
+        if (!this.map) return;
+        const features = DataService.noClientes
+            .filter(n => Number.isFinite(n.lat) && Number.isFinite(n.lng))
+            .map(n => ({
+                type: 'Feature',
+                geometry: { type: 'Point', coordinates: [n.lng, n.lat] },
+                properties: {
+                    Id: n.id,
+                    Local: n.local || '',
+                    Direccion: n.direccion || '',
+                    Encargado: n.encargado || '',
+                    Canal: n.canal || '',
+                    Motivo: n.motivo || '',
+                    Observaciones: n.observaciones || '',
+                    Promotor: n.promotor || '',
+                    Supervisor: n.supervisor || '',
+                    VisitadoMes: n.visitado_mes || ''
+                }
+            }));
+        if (this.map.getLayer('noclientes-points')) this.map.removeLayer('noclientes-points');
+        if (this.map.getSource('noclientes')) this.map.removeSource('noclientes');
+        this.map.addSource('noclientes', { type: 'geojson', data: { type: 'FeatureCollection', features } });
+        this.map.addLayer({
+            id: 'noclientes-points',
+            type: 'circle',
+            source: 'noclientes',
+            layout: { 'visibility': this.isNoClientesVisible() ? 'visible' : 'none' },
+            paint: {
+                'circle-radius': 6,
+                'circle-color': '#8b5cf6',
+                'circle-stroke-width': 1.5,
+                'circle-stroke-color': '#ffffff',
+                'circle-opacity': 0.9
+            }
+        });
+        this.updateNoClientesStatus();
+    },
+
+    isNoClientesVisible() {
+        const cb = document.getElementById('floating-show-noclientes');
+        return cb ? cb.checked : (localStorage.getItem('surcala_noclientes_visible') === '1');
+    },
+
+    setNoClientesVisible(on) {
+        try { localStorage.setItem('surcala_noclientes_visible', on ? '1' : '0'); } catch (e) { /* sin storage: solo cambia en esta sesión */ }
+        if (this.map && this.map.getLayer('noclientes-points')) {
+            this.map.setLayoutProperty('noclientes-points', 'visibility', on ? 'visible' : 'none');
+        }
+        this.updateNoClientesStatus();
+    },
+
+    updateNoClientesStatus() {
+        const el = document.getElementById('noclientes-status');
+        if (!el) return;
+        if (!this.isNoClientesVisible()) { el.textContent = 'Capa Potenciales desactivada.'; return; }
+        const total = DataService.noClientes.length;
+        if (total === 0) { el.textContent = 'Sin potenciales cargados.'; return; }
+        el.textContent = total + ' potenciales (negocios que no compran)';
+    },
+
+    openNoClientePopup(feature, recenter) {
+        const p = feature.properties;
+        const row = (icon, txt) => txt ? `<div class="popup-row"><i class="fas ${icon}"></i> ${esc(txt)}</div>` : '';
+        let html = `<div class="popup-content">`;
+        html += `<div class="popup-client-code">Potencial (no cliente)</div>`;
+        html += `<h3>${esc(p.Local || 'Sin nombre')}</h3>`;
+        html += row('fa-map-marker-alt', p.Direccion);
+        html += row('fa-user', p.Encargado ? 'Encargado/a: ' + p.Encargado : '');
+        html += row('fa-store', p.Canal ? 'Canal: ' + p.Canal : '');
+        html += `<div class="popup-divider"></div>`;
+        if (p.Motivo) html += `<div class="popup-row"><i class="fas fa-circle-info"></i> Motivo de no compra: ${esc(p.Motivo)}</div>`;
+        if (p.Observaciones) html += `<div class="popup-row"><i class="fas fa-comment"></i> ${esc(p.Observaciones)}</div>`;
+        if (p.Promotor) html += `<span class="popup-tag" style="background:#8b5cf6">${esc(p.Promotor)}</span>`;
+        if (p.Supervisor) html += `<span class="popup-tag" style="background:#6d28d9">${esc(p.Supervisor)}</span>`;
+        if (p.VisitadoMes) html += `<div class="popup-row"><i class="fas fa-calendar"></i> Visitado: ${esc(p.VisitadoMes)}</div>`;
+        html += `</div>`;
+
+        const isMobile = window.matchMedia('(max-width: 768px)').matches;
+        const popupW = Math.min(340, window.innerWidth - 24) + 'px';
+        if (this.hoverPopup) this.hoverPopup.remove();
+        if (this._clientPopup) this._clientPopup.remove();
+        this._clientPopup = new maplibregl.Popup({
+            offset: 15,
+            className: 'client-popup',
+            maxWidth: popupW,
+            closeOnClick: false,
+            closeButton: true
+        })
+            .setLngLat(feature.geometry.coordinates)
+            .setHTML(html)
+            .addTo(this.map);
+        if (isMobile && recenter) {
+            this.map.easeTo({ center: feature.geometry.coordinates, duration: 300 });
         }
     },
 
