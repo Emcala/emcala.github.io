@@ -96,6 +96,8 @@ const UI = {
         document.getElementById('save-config').onclick = () => this.saveConfig();
         document.getElementById('btn-refresh').onclick = () => this.refreshData();
         this.bindBaseUploadEvents();
+        this.renderPotencialesStatus();
+        this.bindPotencialesSync();
         this.bindHeladerasUploadEvents();
         // Print
         document.getElementById('print-supervisor').onchange = () => this.updatePrintPreview();
@@ -1151,6 +1153,53 @@ const UI = {
         } else {
             el.innerHTML = `<i class="fas fa-hdd"></i> <strong>Base activa:</strong> archivo local <code>clientes.csv</code> (${esc(m.total_clientes || 0)} clientes). Todavía no se subió una base a Supabase.`;
         }
+    },
+
+    // Estado de la base de potenciales: cuántos hay y cuándo fue la última sincronización
+    renderPotencialesStatus() {
+        const el = document.getElementById('potenciales-cloud-status');
+        if (!el) return;
+        const lista = DataService.noClientes || [];
+        const ultimo = lista.map(n => n.sincronizado_at).filter(Boolean).sort().pop();
+        const fecha = ultimo ? new Date(ultimo).toLocaleString('es-AR') : 'nunca';
+        el.innerHTML = `<i class="fas fa-cloud" style="color:var(--accent-secondary);"></i> <strong>${esc(lista.length)}</strong> potenciales en la base · última sincronización: <strong>${esc(fecha)}</strong>`;
+    },
+
+    // Solo auditor ve la sección y el botón (el servidor vuelve a validarlo)
+    bindPotencialesSync() {
+        const sec = document.getElementById('potenciales-config-section');
+        const btn = document.getElementById('btn-sync-potenciales');
+        if (!sec || !btn) return;
+        const esAuditor = typeof EmcalaAuth !== 'undefined' && EmcalaAuth.hasRole && EmcalaAuth.hasRole(['auditor']);
+        sec.style.display = esAuditor ? '' : 'none';
+        if (!esAuditor) return;
+
+        btn.onclick = async () => {
+            if (!supabaseClient) { alert('Supabase no está disponible.'); return; }
+            const original = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Sincronizando...';
+            try {
+                const { data, error } = await supabaseClient.functions.invoke('sincronizar-potenciales');
+                if (error) {
+                    let msg = error.message;
+                    try { const body = await error.context.json(); if (body && body.error) msg = body.error; } catch (_) { /* sin cuerpo */ }
+                    throw new Error(msg);
+                }
+                if (data && data.error) throw new Error(data.error);
+                await DataService.loadNoClientes();
+                if (window.MapManager && MapManager.map && MapManager.isLoaded) MapManager.addNoClientesLayer();
+                this.renderPotencialesStatus();
+                alert(`Listo. ${data.sincronizados} potenciales sincronizados` +
+                    (data.borrados ? ` · ${data.borrados} dados de baja` : '') +
+                    (data.sin_coordenadas ? ` · ${data.sin_coordenadas} sin coordenadas` : '') + '.');
+            } catch (e) {
+                alert('No se pudo sincronizar: ' + e.message);
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = original;
+            }
+        };
     },
 
     bindBaseUploadEvents() {

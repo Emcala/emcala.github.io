@@ -468,6 +468,20 @@
                     </button>
                 </div>
 
+                <div class="config-section" id="potenciales-config-section" style="display:none;">
+                    <h3><i class="fas fa-user-plus"></i> Base Potenciales</h3>
+                    <p class="config-help" id="potenciales-cloud-status" style="margin-bottom: 10px;">
+                        Verificando estado de los potenciales en Supabase...
+                    </p>
+                    <p class="config-help" style="margin-bottom: 12px;">
+                        Trae los negocios potenciales desde Firestore a la capa del mapa. Se sincroniza solo a las 6:00 y a las 14:30; también podés hacerlo ahora (una vez cada 10 minutos).
+                    </p>
+                    <button type="button" class="btn-primary" id="btn-sync-potenciales"
+                        style="width:100%; justify-content:center;">
+                        <i class="fas fa-rotate"></i> Sincronizar potenciales ahora
+                    </button>
+                </div>
+
                 <div class="config-section">
                     <h3>Base Stock Heladeras (Nube)</h3>
                     <p class="config-help" id="heladeras-cloud-status" style="margin-bottom: 10px;">
