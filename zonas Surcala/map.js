@@ -774,7 +774,7 @@ const MapManager = {
 
     clearAll() {
         if (!this.map || !this.isLoaded) return;
-        const layers = ['clients-heladeras', 'clients-points', 'noclientes-points', 'promoter-zones-line', 'promoter-zones-fill', 'custom-zones-line', 'custom-zones-fill'];
+        const layers = ['clients-heladeras', 'clients-points', 'noclientes-alerta', 'noclientes-points', 'promoter-zones-line', 'promoter-zones-fill', 'custom-zones-line', 'custom-zones-fill'];
         layers.forEach(l => { if (this.map.getLayer(l)) this.map.removeLayer(l); });
 
         const sources = ['clients', 'promoter-zones', 'custom-zones', 'noclientes'];
@@ -1490,41 +1490,97 @@ ${stats.especiales.map(e => `                                <span><i class="fas
     // ── Potenciales (no clientes) ──
     addNoClientesLayer() {
         if (!this.map) return;
+        const promotores = (DataService.data && DataService.data.promotores) || [];
+        const colorDe = (nombre) => {
+            const p = promotores.find(x => x.Nombre === nombre);
+            return p && p.Color ? p.Color : null;
+        };
         const features = DataService.noClientes
             .filter(n => Number.isFinite(n.lat) && Number.isFinite(n.lng))
-            .map(n => ({
-                type: 'Feature',
-                geometry: { type: 'Point', coordinates: [n.lng, n.lat] },
-                properties: {
-                    Id: n.id,
-                    Local: n.local || '',
-                    Direccion: n.direccion || '',
-                    Encargado: n.encargado || '',
-                    Canal: n.canal || '',
-                    Motivo: n.motivo || '',
-                    Observaciones: n.observaciones || '',
-                    Promotor: n.promotor || '',
-                    Supervisor: n.supervisor || '',
-                    VisitadoMes: n.visitado_mes || ''
-                }
-            }));
+            .map(n => {
+                const color = colorDe(n.promotor);
+                return {
+                    type: 'Feature',
+                    geometry: { type: 'Point', coordinates: [n.lng, n.lat] },
+                    properties: {
+                        Id: n.id,
+                        Local: n.local || '',
+                        Direccion: n.direccion || '',
+                        Encargado: n.encargado || '',
+                        Canal: n.canal || '',
+                        Motivo: n.motivo || '',
+                        Observaciones: n.observaciones || '',
+                        Promotor: n.promotor || '',
+                        Supervisor: n.supervisor || '',
+                        VisitadoMes: n.visitado_mes || '',
+                        Color: color || '#94a3b8',
+                        // 1 = el promotor no figura entre los activos del mapa
+                        Alerta: color ? 0 : 1
+                    }
+                };
+            });
+        if (this.map.getLayer('noclientes-alerta')) this.map.removeLayer('noclientes-alerta');
         if (this.map.getLayer('noclientes-points')) this.map.removeLayer('noclientes-points');
         if (this.map.getSource('noclientes')) this.map.removeSource('noclientes');
         this.map.addSource('noclientes', { type: 'geojson', data: { type: 'FeatureCollection', features } });
+        const visibility = this.isNoClientesVisible() ? 'visible' : 'none';
         this.map.addLayer({
             id: 'noclientes-points',
             type: 'circle',
             source: 'noclientes',
-            layout: { 'visibility': this.isNoClientesVisible() ? 'visible' : 'none' },
+            layout: { 'visibility': visibility },
             paint: {
                 'circle-radius': 6,
-                'circle-color': '#8b5cf6',
+                'circle-color': ['get', 'Color'],
                 'circle-stroke-width': 1.5,
                 'circle-stroke-color': '#ffffff',
-                'circle-opacity': 0.9
+                'circle-opacity': 0.95
+            }
+        });
+        // Cartel de atención encima del punto cuando el promotor no está activo
+        this.addNoClientesAlertIcon();
+        this.map.addLayer({
+            id: 'noclientes-alerta',
+            type: 'symbol',
+            source: 'noclientes',
+            filter: ['==', ['get', 'Alerta'], 1],
+            layout: {
+                'visibility': visibility,
+                'icon-image': this.NOCLIENTES_ALERT_ICON_ID,
+                'icon-size': 0.6,
+                'icon-allow-overlap': true,
+                'icon-ignore-placement': true,
+                'icon-offset': [0, -14]
             }
         });
         this.updateNoClientesStatus();
+    },
+
+    // Triángulo amarillo con "!" dibujado en canvas (no depende de fuentes del mapa)
+    NOCLIENTES_ALERT_ICON_ID: 'noclientes-alerta-icon',
+    addNoClientesAlertIcon() {
+        if (this.map.hasImage(this.NOCLIENTES_ALERT_ICON_ID)) return;
+        const size = 48;
+        const c = document.createElement('canvas');
+        c.width = size;
+        c.height = size;
+        const g = c.getContext('2d');
+        g.beginPath();
+        g.moveTo(size / 2, 4);
+        g.lineTo(size - 3, size - 5);
+        g.lineTo(3, size - 5);
+        g.closePath();
+        g.fillStyle = '#f59e0b';
+        g.fill();
+        g.lineWidth = 3;
+        g.strokeStyle = '#ffffff';
+        g.stroke();
+        g.fillStyle = '#1f2937';
+        g.font = 'bold 26px sans-serif';
+        g.textAlign = 'center';
+        g.textBaseline = 'alphabetic';
+        g.fillText('!', size / 2, size - 14);
+        this.map.addImage(this.NOCLIENTES_ALERT_ICON_ID, g.getImageData(0, 0, size, size));
     },
 
     isNoClientesVisible() {
@@ -1534,9 +1590,11 @@ ${stats.especiales.map(e => `                                <span><i class="fas
 
     setNoClientesVisible(on) {
         try { localStorage.setItem('surcala_noclientes_visible', on ? '1' : '0'); } catch (e) { /* sin storage: solo cambia en esta sesión */ }
-        if (this.map && this.map.getLayer('noclientes-points')) {
-            this.map.setLayoutProperty('noclientes-points', 'visibility', on ? 'visible' : 'none');
-        }
+        ['noclientes-points', 'noclientes-alerta'].forEach(l => {
+            if (this.map && this.map.getLayer(l)) {
+                this.map.setLayoutProperty(l, 'visibility', on ? 'visible' : 'none');
+            }
+        });
         this.updateNoClientesStatus();
     },
 
@@ -1546,7 +1604,10 @@ ${stats.especiales.map(e => `                                <span><i class="fas
         if (!this.isNoClientesVisible()) { el.textContent = 'Capa Potenciales desactivada.'; return; }
         const total = DataService.noClientes.length;
         if (total === 0) { el.textContent = 'Sin potenciales cargados.'; return; }
-        el.textContent = total + ' potenciales (negocios que no compran)';
+        const sinActivo = DataService.noClientes.filter(n => Number.isFinite(n.lat) && Number.isFinite(n.lng)
+            && !((DataService.data.promotores || []).some(p => p.Nombre === n.promotor))).length;
+        el.textContent = total + ' potenciales (negocios que no compran)'
+            + (sinActivo ? ' · ' + sinActivo + ' con promotor no activo' : '');
     },
 
     openNoClientePopup(feature, recenter) {
@@ -1563,6 +1624,7 @@ ${stats.especiales.map(e => `                                <span><i class="fas
         if (p.Observaciones) html += `<div class="popup-row"><i class="fas fa-comment"></i> ${esc(p.Observaciones)}</div>`;
         if (p.Promotor) html += `<span class="popup-tag" style="background:#8b5cf6">${esc(p.Promotor)}</span>`;
         if (p.Supervisor) html += `<span class="popup-tag" style="background:#6d28d9">${esc(p.Supervisor)}</span>`;
+        if (p.Alerta === 1) html += `<div class="popup-row" style="color:#b45309"><i class="fas fa-triangle-exclamation"></i> El promotor no figura como activo: conviene reasignarlo</div>`;
         if (p.VisitadoMes) html += `<div class="popup-row"><i class="fas fa-calendar"></i> Visitado: ${esc(p.VisitadoMes)}</div>`;
         html += `</div>`;
 
