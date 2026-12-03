@@ -2,7 +2,9 @@ name: Sincronizar noclientes potenciales
 
 on:
   schedule:
-    - cron: "*/30 * * * *"
+    # Horarios en UTC: 6:00 y 14:30 de Buenos Aires (UTC-3)
+    - cron: "0 9 * * *"
+    - cron: "30 17 * * *"
   workflow_dispatch:
 
 jobs:
