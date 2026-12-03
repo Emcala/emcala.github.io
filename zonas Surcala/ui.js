@@ -537,6 +537,15 @@ const UI = {
         const globalShow = checkbox ? checkbox.checked : true;
         MapManager.updateClientVisibility(visibles, globalShow);
 
+        // Potenciales: mismos filtros de la derecha, por par supervisor|promotor
+        const pares = new Set();
+        this.cascadeActivos.forEach(k => {
+            const partes = k.split('|');
+            pares.add(partes[1] + '|' + partes[2]);
+        });
+        const restringido = this.cascadeActivos.size < this.cascadeTodasLasClaves().length;
+        MapManager.updateNoClientesFilter(pares, restringido);
+
         // Re-renderizar las zonas para que los contadores reflejen el filtro
         this.renderCustomZonesList();
     },

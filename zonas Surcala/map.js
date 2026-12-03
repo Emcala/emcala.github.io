@@ -1123,7 +1123,8 @@ const MapManager = {
     refreshHeladerasFilter() {
         if (!this.map || !this.map.getLayer('clients-heladeras')) return;
         this.map.setPaintProperty('clients-heladeras', 'icon-color', this.getClientColorExpression());
-        const visible = this.isHeladerasVisible() && this.isClientesVisible();
+        // Los copos EDF se ven aunque el switch de Clientes esté apagado
+        const visible = this.isHeladerasVisible();
         this.map.setLayoutProperty('clients-heladeras', 'visibility', visible ? 'visible' : 'none');
         this.updateHeladerasStatus();
     },
@@ -1499,6 +1500,9 @@ ${stats.especiales.map(e => `                                <span><i class="fas
             .filter(n => Number.isFinite(n.lat) && Number.isFinite(n.lng))
             .map(n => {
                 const color = colorDe(n.promotor);
+                const sup = (DataService.data.supervisores || []).find(x => x.Nombre === n.supervisor);
+                const pro = promotores.find(x => x.Nombre === n.promotor);
+                const par = sup && pro ? sup.ID + '|' + pro.ID : 'SIN';
                 return {
                     type: 'Feature',
                     geometry: { type: 'Point', coordinates: [n.lng, n.lat] },
@@ -1514,6 +1518,7 @@ ${stats.especiales.map(e => `                                <span><i class="fas
                         Supervisor: n.supervisor || '',
                         VisitadoMes: n.visitado_mes || '',
                         Color: color || '#94a3b8',
+                        Par: par,
                         // 1 = el promotor no figura entre los activos del mapa
                         Alerta: color ? 0 : 1
                     }
@@ -1522,12 +1527,15 @@ ${stats.especiales.map(e => `                                <span><i class="fas
         if (this.map.getLayer('noclientes-alerta')) this.map.removeLayer('noclientes-alerta');
         if (this.map.getLayer('noclientes-points')) this.map.removeLayer('noclientes-points');
         if (this.map.getSource('noclientes')) this.map.removeSource('noclientes');
+        this._noClientesFeatures = features;
         this.map.addSource('noclientes', { type: 'geojson', data: { type: 'FeatureCollection', features } });
         const visibility = this.isNoClientesVisible() ? 'visible' : 'none';
+        const filtro = this._noClientesFiltro || ['all'];
         this.map.addLayer({
             id: 'noclientes-points',
             type: 'circle',
             source: 'noclientes',
+            filter: filtro,
             layout: { 'visibility': visibility },
             paint: {
                 'circle-radius': 6,
@@ -1543,7 +1551,7 @@ ${stats.especiales.map(e => `                                <span><i class="fas
             id: 'noclientes-alerta',
             type: 'symbol',
             source: 'noclientes',
-            filter: ['==', ['get', 'Alerta'], 1],
+            filter: ['all', ['==', ['get', 'Alerta'], 1], filtro],
             layout: {
                 'visibility': visibility,
                 'icon-image': this.NOCLIENTES_ALERT_ICON_ID,
@@ -1583,6 +1591,24 @@ ${stats.especiales.map(e => `                                <span><i class="fas
         this.map.addImage(this.NOCLIENTES_ALERT_ICON_ID, g.getImageData(0, 0, size, size));
     },
 
+    // Pares supervisor|promotor (IDs) activos en la cascada de la derecha.
+    // restringido = hay algún filtro aplicado; si no, también se ven los potenciales sin promotor conocido.
+    updateNoClientesFilter(pares, restringido) {
+        const lista = Array.from(pares);
+        if (!restringido) lista.push('SIN');
+        this._noClientesFiltro = lista.length
+            ? ['in', ['get', 'Par'], ['literal', lista]]
+            : ['==', ['get', 'Par'], 'NONE'];
+        const set = new Set(lista);
+        this._noClientesVisibles = (this._noClientesFeatures || []).filter(f => set.has(f.properties.Par)).length;
+        if (!this.map) return;
+        if (this.map.getLayer('noclientes-points')) this.map.setFilter('noclientes-points', this._noClientesFiltro);
+        if (this.map.getLayer('noclientes-alerta')) {
+            this.map.setFilter('noclientes-alerta', ['all', ['==', ['get', 'Alerta'], 1], this._noClientesFiltro]);
+        }
+        this.updateNoClientesStatus();
+    },
+
     isNoClientesVisible() {
         const cb = document.getElementById('floating-show-noclientes');
         return cb ? cb.checked : (localStorage.getItem('surcala_noclientes_visible') === '1');
@@ -1606,7 +1632,8 @@ ${stats.especiales.map(e => `                                <span><i class="fas
         if (total === 0) { el.textContent = 'Sin potenciales cargados.'; return; }
         const sinActivo = DataService.noClientes.filter(n => Number.isFinite(n.lat) && Number.isFinite(n.lng)
             && !((DataService.data.promotores || []).some(p => p.Nombre === n.promotor))).length;
-        el.textContent = total + ' potenciales (negocios que no compran)'
+        const visibles = this._noClientesVisibles !== undefined ? this._noClientesVisibles : total;
+        el.textContent = visibles + ' de ' + total + ' potenciales (negocios que no compran)'
             + (sinActivo ? ' · ' + sinActivo + ' con promotor no activo' : '');
     },
 
