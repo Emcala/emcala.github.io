@@ -970,6 +970,36 @@ const DataService = {
         }
     },
 
+    // ============================================================
+    // POTENCIALES (no clientes) — negocios que no compran, desde Supabase
+    // ============================================================
+    noClientes: [],
+    NOCLIENTES_TABLE: 'noclientes_potenciales',
+
+    // Lee toda la tabla por páginas (PostgREST corta en 1000 filas). Nunca lanza error.
+    async loadNoClientes() {
+        this.noClientes = [];
+        if (!supabaseClient) return;
+        try {
+            const PAGE = 1000;
+            const acumulado = [];
+            for (let from = 0; ; from += PAGE) {
+                const { data, error } = await supabaseClient
+                    .from(this.NOCLIENTES_TABLE)
+                    .select('id, local, direccion, encargado, canal, motivo, observaciones, promotor, supervisor, lat, lng, visitado_mes')
+                    .order('id', { ascending: true })
+                    .range(from, from + PAGE - 1);
+                if (error) throw error;
+                acumulado.push(...(data || []));
+                if (!data || data.length < PAGE) break;
+            }
+            this.noClientes = acumulado;
+        } catch (err) {
+            console.warn('[Zonas Surcala] No se pudo leer noclientes_potenciales de Supabase:', err);
+            this.noClientes = [];
+        }
+    },
+
     _csvCell(v) {
         const s = String(v === undefined || v === null ? '' : v);
         return /[;"\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
