@@ -251,6 +251,14 @@ const MapManager = {
             const feature = e.features[0];
             const c = feature.properties;
 
+            // Si el cliente ya tiene su popup abierto (se hizo click), no pisarlo con el tooltip del promotor
+            const abierto = this._clientPopup && this._clientPopup.isOpen && this._clientPopup.isOpen();
+            if (abierto) {
+                const ll = this._clientPopup.getLngLat();
+                const [lng, lat] = feature.geometry.coordinates;
+                if (ll && ll.lng === lng && ll.lat === lat) return;
+            }
+
             // Hover Tooltip Promotor
             const html = `<div style="font-weight:600; font-size:12px; color:var(--text-primary); text-align:center;">${esc(c.PromotorName || 'Sin Promotor')}</div>`;
             this.hoverPopup.setLngLat(feature.geometry.coordinates)
