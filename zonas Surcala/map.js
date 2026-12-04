@@ -793,40 +793,29 @@ const MapManager = {
         // --- Add Source & Layer for Clients ---
         this.map.addSource('clients', { type: 'geojson', data: { type: 'FeatureCollection', features: clientFeatures } });
 
-        // --- Calculate Promoter Zones using Turf.js ---
+        // --- Zonas de promotores: polígonos dibujados en Axum (zonas_promotores.json) ---
+        // Ya no se calculan a partir de los clientes. Se unen al promotor por nombre.
+        const ZONA_COLOR = { 'LU-JU': '#818cf8', 'MA-VI': '#34d399', 'MI-SA': '#fbbf24' };
+        const normNombre = s => (s || '').toString().trim().toUpperCase().replace(/\s+/g, ' ');
         const promoterFeatures = [];
-        DataService.data.promotores.forEach(prom => {
-            const promClients = DataService.getClientsByPromotor(prom.ID).filter(c => !isNaN(c.Latitud) && !isNaN(c.Longitud));
-
-            // Agrupar por frecuencia
-            const freqGroups = {};
-            promClients.forEach(c => {
-                const freq = c.FrecuenciaGrupo || 'Sin Frecuencia';
-                if (!freqGroups[freq]) freqGroups[freq] = [];
-                freqGroups[freq].push(c);
-            });
-
-            for (const [freq, clientsInFreq] of Object.entries(freqGroups)) {
-                if (clientsInFreq.length >= 3) {
-                    const points = turf.featureCollection(clientsInFreq.map(c => turf.point([c.Longitud, c.Latitud])));
-                    try {
-                        const hull = turf.convex(points);
-                        if (hull) {
-                            hull.properties = {
-                                PromotorID: prom.ID,
-                                PromotorName: prom.Nombre,
-                                PromotorColor: prom.Color,
-                                FrecuenciaGrupo: freq,
-                                FrecuenciaColor: clientsInFreq[0].FrecuenciaColor,
-                                PromFreqID: prom.ID + '_' + freq
-                            };
-                            promoterFeatures.push(hull);
-                        }
-                    } catch (e) {
-                        console.warn('Could not generate convex hull for promotor', prom.ID, 'freq', freq, e);
-                    }
-                }
+        (DataService.promoterZones || []).forEach(z => {
+            const prom = DataService.data.promotores.find(p => normNombre(p.Nombre) === normNombre(z.promotor));
+            if (!prom) {
+                console.warn('[Zonas Surcala] Zona de Axum sin promotor en la base: "' + z.promotor + '" (' + z.grupo + ')');
+                return;
             }
+            promoterFeatures.push({
+                type: 'Feature',
+                geometry: z.geometry,
+                properties: {
+                    PromotorID: prom.ID,
+                    PromotorName: prom.Nombre,
+                    PromotorColor: prom.Color,
+                    FrecuenciaGrupo: z.grupo,
+                    FrecuenciaColor: ZONA_COLOR[z.grupo] || '#e2e8f0',
+                    PromFreqID: prom.ID + '_' + z.grupo
+                }
+            });
         });
 
         // --- Add Source & Layers for Promoter Zones ---

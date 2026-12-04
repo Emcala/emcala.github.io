@@ -1068,6 +1068,19 @@ const DataService = {
     getSupervisor(id) { return this.data.supervisores.find(s => s.ID === id); },
     getPromotor(id) { return this.data.promotores.find(p => p.ID === id); },
     getClientsByPromotor(pid) { return this.data.clientes.filter(c => c.PromotorID === pid); },
+
+    // Zonas de promotores por grupo de días (lu-ju, ma-vi, mi-sa) exportadas desde Axum
+    async loadPromoterZones() {
+        try {
+            const res = await fetch('zonas_promotores.json', { cache: 'no-cache' });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            this.promoterZones = await res.json();
+        } catch (err) {
+            console.warn('[Zonas Surcala] No se pudo cargar zonas_promotores.json:', err);
+            this.promoterZones = [];
+        }
+        return this.promoterZones;
+    },
     // Clientes que caen dentro de una geometría (polígono) dibujada
     getClientsInGeometry(geometry) {
         if (!geometry) return [];
