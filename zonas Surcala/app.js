@@ -41,6 +41,9 @@ document.addEventListener('DOMContentLoaded', () => {
         // Potenciales (no clientes) desde Supabase; nunca bloquea el mapa
         await DataService.loadNoClientes();
 
+        // Zonas de promotores dibujadas en Axum; nunca bloquea el mapa
+        await DataService.loadPromoterZones();
+
         // Render UI
         UI.renderUI();
 
