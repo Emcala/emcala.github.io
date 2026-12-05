@@ -132,6 +132,8 @@
             cliBrahma: new Set(), cliBudweiser: new Set(), cliQuilmes: new Set(), cliQuilmes1890: new Set(),
             cliAndes: new Set(), cliMichelob: new Set(), cliStella: new Set(), cliCorona: new Set(), cliPatagonia: new Set(),
             cliCero: new Set(), cliStellaPureGold: new Set(),
+            // INCENTIVOS (no se muestra en el Planificador): CCC Brahma FT y volumen por marca
+            cliBrahmaFT: new Set(), volMichelob: 0, volStellaPG: 0, volBrahmaFT: 0,
             cliMixCoreValue: new Set(), cliMixAboveCore: new Set(), cliMixBalanced: new Set(),
             cliMixValue: new Set(), cliMixCore: new Set(), cliMixCorePlus: new Set(), cliMixPremium: new Set(), cliMixSuperPremium: new Set(),
             // Transacciones por segmento (TBD) - GENERALES (Set de 'clientId_skuCode')
@@ -201,6 +203,15 @@
           }
           if (calibreDesc.includes('710') || articleName.includes('LATON') || articleName.includes('710')) {
             isLatones = true;
+          }
+
+          // INCENTIVOS (no se muestra en el Planificador): volumen por marca y CCC Brahma FT
+          const isBrahmaFT = brand.includes('BRAHMA FT');
+          if (isMichelob) pSales.volMichelob += volume;
+          if (isStellaPureGold) pSales.volStellaPG += volume;
+          if (isBrahmaFT) {
+            pSales.volBrahmaFT += volume;
+            if (clientId) pSales.cliBrahmaFT.add(clientId);
           }
 
           // Carga de sets para Cobertura CVZA
@@ -456,6 +467,10 @@
             'ccc-ids-q1890': Array.from(pSales.cliQuilmes1890).join(','), 'ccc-ids-brahma': Array.from(pSales.cliBrahma).join(','), 'ccc-ids-bud': Array.from(pSales.cliBudweiser).join(','), 'ccc-ids-quilmes': Array.from(pSales.cliQuilmes).join(','),
             'ccc-ids-andes': Array.from(pSales.cliAndes).join(','), 'ccc-ids-michelob': Array.from(pSales.cliMichelob).join(','), 'ccc-ids-stella': Array.from(pSales.cliStella).join(','), 'ccc-ids-corona': Array.from(pSales.cliCorona).join(','), 'ccc-ids-patagonia': Array.from(pSales.cliPatagonia).join(','),
             'ccc-ids-cero': Array.from(pSales.cliCero).join(','), 'ccc-ids-stellapg': Array.from(pSales.cliStellaPureGold).join(','),
+            // INCENTIVOS: los guarda el GAS en columnas propias de KPIs; el Planificador no los muestra
+            'ccc-ids-brahmaft': Array.from(pSales.cliBrahmaFT).join(','),
+            'vol-michelob': +(pSales.volMichelob || 0).toFixed(4), 'vol-stellapg': +(pSales.volStellaPG || 0).toFixed(4),
+            'vol-brahmaft': +(pSales.volBrahmaFT || 0).toFixed(4), 'vol-balanced': +bcSum.toFixed(4),
             'ccc-ids-value': Array.from(pSales.cliMixValue).join(','), 'ccc-ids-core': Array.from(pSales.cliMixCore).join(','), 'ccc-ids-coreplus': Array.from(pSales.cliMixCorePlus).join(','), 'ccc-ids-premium': Array.from(pSales.cliMixPremium).join(','), 'ccc-ids-superpremium': Array.from(pSales.cliMixSuperPremium).join(','),
             'tbd-cerveza': pSales.txTotalCerveza.size, 'tbd-core': pSales.txCore.size, 'tbd-value': pSales.txValue.size, 'tbd-abovecore': pSales.txAboveCore.size, 'tbd-latones': pSales.txLatones.size, 'tbd-balanced': pSales.txBalanced.size, 'tbd-nabs': pSales.txNabs.size,
             'cv-cerveza': pSales.cvClientsCerveza.size, 'cv-core': pSales.cvClientsCore.size, 'cv-value': pSales.cvClientsValue.size, 'cv-abovecore': pSales.cvClientsAboveCore.size, 'cv-latones': pSales.cvClientsLatones.size, 'cv-balanced': pSales.cvClientsBalanced.size, 'cv-nabs': pSales.cvClientsNabs.size, 'cv-aguas': pSales.cvClientsAguas.size, 'cv-ungtop': pSales.cvClientsUngTop.size, 'cv-eficiencia': pSales.cvClientsEficiencia.size

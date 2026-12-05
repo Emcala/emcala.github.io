@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EMCALA · Incentivos</title>
+<meta name="description" content="Avance de incentivos Michelob, Stella Pure Gold y Brahma FT - EMCALA">
+<script src="../emcala-config.js"></script>
+<script src="../emcala-dates.js"></script>
+<script src="../emcala-auth.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;700;800;900&display=swap');
+  :root{--acc:#1B5FA8;--txt:#0f172a}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:linear-gradient(145deg,#0B2559 0%,#1B5FA8 60%,#0D3880 100%);color:var(--txt);font-family:'Bricolage Grotesque',sans-serif;min-height:100vh;padding:14px}
+  .top{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:10px 16px;background:rgba(22,49,84,.85);border:1px solid rgba(255,255,255,.1);border-radius:12px;margin-bottom:12px;color:#fff}
+  .top h1{font-size:17px;font-weight:800;margin-right:auto;color:#fff;letter-spacing:-.02em}
+  .top label{font-size:12px;font-weight:700;color:rgba(255,255,255,.8)}
+  select{font-family:inherit;font-weight:600;font-size:12px;padding:5px 8px;border-radius:6px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.95);color:var(--txt);outline:none;cursor:pointer}
+  button{font-family:inherit;font-weight:800;font-size:11px;text-transform:uppercase;padding:7px 12px;border-radius:8px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.06);color:#fff;cursor:pointer}
+  button:hover{background:rgba(255,255,255,.16)}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  button.pri{background:#fff;color:#1B5FA8;border-color:#fff}
+  #status{color:rgba(255,255,255,.75);font-size:12px;margin:0 0 10px 4px}
+  /* La tabla toma el ancho de su contenido (celdas compactas) y queda centrada */
+  .table-wrap{width:max-content;max-width:100%;margin:0 auto;overflow:auto;background:#fff;border-radius:12px;border:1px solid #e2e8f0;box-shadow:0 12px 24px rgba(0,0,0,.3)}
+  .empty{color:rgba(255,255,255,.85);font-size:15px;font-weight:600;text-align:center;padding:40px}
+  table{border-collapse:separate;border-spacing:0;text-align:center}
+  thead th{background:var(--acc);color:#fff;font-size:12px;font-weight:800;text-transform:uppercase;padding:5px 6px;position:sticky;top:0;z-index:5;border-bottom:2px solid rgba(0,0,0,.2);white-space:nowrap}
+  thead th.name{text-align:left;padding-left:8px}
+  td{padding:1px 6px;font-size:14px;font-weight:600;letter-spacing:-.015em;border-bottom:1px solid #eef1f5;white-space:nowrap}
+  td.name{text-align:left;padding-left:8px;font-weight:700;color:#334155;font-size:13px;letter-spacing:-.01em}
+  tr.prom-row{display:none}
+  tr.prom-row.open{display:table-row}
+  tr.prom-row td:not(.progress-cell){background:#fff}
+  tr.prom-row:hover td:not(.progress-cell){background:#f8fafc}
+  tr.sdv-row td{background:var(--acc);color:#fff;font-weight:800;font-size:14.5px;padding:3px 6px;text-transform:uppercase;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.2)}
+  tr.sdv-row:hover td{filter:brightness(1.1)}
+  tr.sdv-row td.name{font-size:13.5px;color:#fff}
+  tr.grand-row td{background:#0B2559;color:#fff;font-weight:800;font-size:15px;padding:4px 6px;text-transform:uppercase;border-bottom:none}
+  tr.grand-row td.name{font-size:14px;color:#fff}
+  .progress-cell{position:relative;width:65px;min-width:65px;font-size:11px;font-weight:800;color:var(--txt);vertical-align:middle;padding:0 4px!important;text-align:center;overflow:hidden;background:transparent!important}
+  .progress-bar-bg{position:absolute;top:2px;left:2px;width:calc(100% - 4px);height:calc(100% - 4px);background:#4a5568;border-radius:4px;z-index:0;overflow:hidden}
+  .progress-bar-fill{position:absolute;top:0;left:0;height:100%;border-radius:3px;z-index:0}
+  .progress-cell span{position:relative;z-index:1;color:#fff;font-size:11.5px;font-weight:800;letter-spacing:.5px;text-shadow:0 1px 2px rgba(0,0,0,.7),0 0 1px #000}
+  .note{color:rgba(255,255,255,.6);font-size:11px;margin:10px auto 0;max-width:900px;text-align:center}
+  .circ{display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:26px;padding:0 4px;border-radius:50%;background:#dc2626;color:#fff;font-weight:800}
+  /* Separadores entre cartera, marcas y COBERTURA / VOLUMEN */
+  .sep{border-left:2px solid #0B2559}
+  #userBadgeContainer{margin-left:4px}
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>EMCALA · Incentivos</h1>
+  <label>Mes</label><select id="mes"></select>
+  <label>Día</label><select id="dia" disabled></select>
+  <button class="pri" id="btnActualizar">Actualizar</button>
+  <button id="btnFoto">📷 Copiar foto</button>
+  <button id="btnTexto">📝 Copiar texto</button>
+  <div id="userBadgeContainer"></div>
+</div>
+<div id="status">Cargando…</div>
+<div class="wrap"><div id="contenido" class="empty">Sincronizando datos del Planificador…</div></div>
+<div class="note">La venta sale del Planificador (la misma carga del CSV de CHESS). Día = fecha de planificación. AVANCE = clientes únicos con venta de la marca en el mes hasta el día elegido. % = AVANCE ÷ cartera. NUEVOS = clientes que compraron Michelob o Stella Pure Gold el día elegido y no habían comprado ninguna de las dos antes en el mes. ACUMULADO = volumen del mes hasta el día elegido. VENTA DIARIA = volumen del día elegido. BALANCED = Michelob + Stella Pure Gold + cervezas 0.0.</div>
+
+<script>
+// ===== Fuentes (mismas que la app Cobertura CVZA) =====
+const URL_CARTERA = 'https://script.google.com/macros/s/AKfycbwL5ivpzRjy7Q83PcHZWRjWEqyFnNzDY9OlEBUjIeGPgOTl13zkUzJ3SjKt52Jya3NgMA/exec';
+const URL_MESAS   = 'https://script.google.com/macros/s/AKfycbwQ_cArrrXQ8Z1e07cpTYm62TfLkMo0vbrmWRMrWcP7XUfNeE7gqLz81aSmPQfc7tm82g/exec';
+const PLANIFICADOR_URL = 'https://script.google.com/macros/s/AKfycbzePqSmRPZhZJ9LPg6dWr50lf_uGvX8Tt09hbwqKiYJVOa8jt85lyGKRReZ-c_OxMcAcg/exec';
+const MESES_NOMBRE = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+// Solo se muestran las mesas de estos supervisores (sin BDR ni Mayo)
+const SPV_MOSTRAR = ['ARES', 'RIERA', 'AVILA', 'ECEIZA'];
+
+// Marcas de COBERTURA: ids = campo de la respuesta; nuevos = si lleva columna NUEVOS
+const COB = [
+  {key: 'mi', label: 'MICHELOB', nuevos: true},
+  {key: 'sp', label: 'STELLA PURE GOLD', nuevos: true},
+  {key: 'bf', label: 'BRAHMA FT', nuevos: false}
+];
+// Marcas de VOLUMEN: vol = campo de la respuesta
+const VOL = [
+  {key: 'vmi', label: 'MICHELOB'},
+  {key: 'vsp', label: 'STELLA PURE GOLD'},
+  {key: 'vbf', label: 'BRAHMA FT'},
+  {key: 'vba', label: 'BALANCED'}
+];
+
+let DATA = null;    // respuesta de req=incentivos: { lastDate, promotores: { codigo: { nombre, fechas: { fecha: {...} } } } }
+let CARTERA = null; // Map norm(promotor o código) -> cartera
+let MESAS = null;   // [{ promotor, supervisor, codigo }]
+
+const $ = id => document.getElementById(id);
+const norm = s => String(s ?? '').trim().toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const nf  = n => Math.round(n).toLocaleString('es-AR');
+const nfd = n => Number(n).toLocaleString('es-AR', {maximumFractionDigits: 1});
+const setStatus = t => { $('status').textContent = t; };
+const ids = v => String(v || '').split(',').map(x => x.trim()).filter(Boolean);
+
+// ===== Fetch =====
+async function fetchJson(url, opts) {
+  const r = await fetch(url, opts);
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const t = await r.text();
+  if (t.trim().startsWith('<')) throw new Error('respuesta HTML (redirect fallido)');
+  return JSON.parse(t);
+}
+
+// ===== Selector de mes (mes comercial actual y los dos anteriores) =====
+function poblarMeses() {
+  const actual = getCommercialMonth(emcalaHoy()); // 'YYYY-MM'
+  let [y, m] = actual.split('-').map(Number);
+  const opciones = [];
+  for (let i = 0; i < 3; i++) {
+    opciones.push(`${y}-${String(m).padStart(2, '0')}`);
+    m--; if (m === 0) { m = 12; y--; }
+  }
+  $('mes').innerHTML = opciones.map(v => {
+    const [yy, mm] = v.split('-');
+    return `<option value="${v}">${MESES_NOMBRE[+mm - 1]} ${yy}</option>`;
+  }).join('');
+  $('mes').value = actual;
+}
+
+function poblarDias() {
+  const fechas = new Set();
+  for (const cod in DATA.promotores) for (const f in DATA.promotores[cod].fechas) fechas.add(f);
+  const dias = [...fechas].sort();
+  $('dia').innerHTML = dias.map(d => `<option value="${d}">${d.split('-').reverse().join('/')}</option>`).join('');
+  $('dia').disabled = dias.length === 0;
+  if (dias.length) $('dia').value = dias[dias.length - 1];
+}
+
+// ===== Cargas =====
+async function cargarCarteraMesas() {
+  const c = await fetchJson(`${URL_CARTERA}?action=getCartera&_t=${Date.now()}`);
+  if (!c.ok) throw new Error(c.error || 'cartera sin datos');
+  CARTERA = new Map(Object.entries(c.cartera || {}).map(([k, v]) => [norm(k), v]));
+  const m = await fetchJson(URL_MESAS, {
+    method: 'POST',
+    headers: {'Content-Type': 'text/plain;charset=utf-8'},
+    body: JSON.stringify({action: 'getMesas'})
+  });
+  if (!m.ok || !m.mesas) throw new Error('mesas sin datos');
+  MESAS = [];
+  for (const spv in m.mesas) {
+    for (const prom of m.mesas[spv]) {
+      MESAS.push({promotor: prom, supervisor: spv, codigo: (m.codigos && m.codigos[prom]) || prom});
+    }
+  }
+}
+
+async function cargarVenta() {
+  const url = await EmcalaAuth.conToken(`${PLANIFICADOR_URL}?req=incentivos&cMonth=${$('mes').value}&_t=${Date.now()}`);
+  const j = await fetchJson(url);
+  if (EmcalaAuth.sesionRechazada(j, 'Acceso no autorizado')) return false;
+  if (j.status !== 'success') throw new Error(j.message || 'respuesta inválida del Planificador');
+  DATA = j;
+  return true;
+}
+
+async function actualizarTodo() {
+  const btn = $('btnActualizar');
+  btn.disabled = true;
+  setStatus('Sincronizando datos del Planificador…');
+  try {
+    const [ventaOk] = await Promise.all([
+      cargarVenta(),
+      cargarCarteraMesas().catch(e => { setStatus('No pude cargar cartera y mesas (' + e.message + ').'); })
+    ]);
+    if (!ventaOk) return;
+    poblarDias();
+    render();
+  } catch (e) {
+    $('contenido').className = 'empty';
+    $('contenido').textContent = 'No se pudieron cargar los datos del Planificador.';
+    setStatus('❌ ' + e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+$('btnActualizar').onclick = actualizarTodo;
+$('mes').onchange = actualizarTodo;
+$('dia').onchange = render;
+
+// ===== Cálculo por promotor =====
+// Para el día de corte D: acumulado del mes hasta D y valores del día D.
+function calcularPromotores(D) {
+  // Primera compra en el mes de CUALQUIERA de las dos marcas (Michelob / Stella PG), por promotor
+  const res = new Map(); // codigo normalizado -> datos
+  for (const cod in DATA.promotores) {
+    const p = DATA.promotores[cod];
+    const fechas = Object.keys(p.fechas).sort();
+    const primera = new Map();
+    for (const f of fechas) {
+      const d = p.fechas[f];
+      for (const c of [...ids(d.mi), ...ids(d.sp)]) if (!primera.has(c)) primera.set(c, f);
+    }
+    const cob = {}, vol = {};
+    for (const b of COB) cob[b.key] = {ccc: new Set(), nuevos: new Set()};
+    for (const v of VOL) vol[v.key] = {acum: 0, dia: 0};
+    for (const f of fechas) {
+      if (f > D) continue;
+      const d = p.fechas[f];
+      for (const b of COB) {
+        for (const c of ids(d[b.key])) {
+          cob[b.key].ccc.add(c);
+          if (b.nuevos && f === D && primera.get(c) === D) cob[b.key].nuevos.add(c);
+        }
+      }
+      for (const v of VOL) {
+        vol[v.key].acum += Number(d[v.key]) || 0;
+        if (f === D) vol[v.key].dia += Number(d[v.key]) || 0;
+      }
+    }
+    res.set(norm(cod), {nombre: p.nombre, cob, vol});
+  }
+  return res;
+}
+
+// ===== Render =====
+function avanceColor(p) { return p >= 60 ? '#f97316' : p >= 15 ? '#ef4444' : '#94a3b8'; }
+
+function pctCell(cartera, ccc, sep) {
+  if (cartera === null) return `<td class="${sep ? 'sep' : ''}">—</td>`;
+  const p = cartera ? ccc / cartera * 100 : 0;
+  return `<td class="progress-cell"><span>${Math.round(p)}%</span><div class="progress-bar-bg"><div class="progress-bar-fill" style="width:${Math.min(p, 100)}%;background:${avanceColor(p)}"></div></div></td>`;
+}
+
+function filaVacia(name, cartera) {
+  const cob = {}, vol = {};
+  for (const b of COB) cob[b.key] = {ccc: 0, nuevos: 0};
+  for (const v of VOL) vol[v.key] = {acum: 0, dia: 0};
+  return {name, cartera, cob, vol};
+}
+
+function sumar(items, name) {
+  const s = filaVacia(name, CARTERA ? 0 : null);
+  for (const p of items) {
+    if (CARTERA) s.cartera += p.cartera;
+    for (const b of COB) { s.cob[b.key].ccc += p.cob[b.key].ccc; s.cob[b.key].nuevos += p.cob[b.key].nuevos; }
+    for (const v of VOL) { s.vol[v.key].acum += p.vol[v.key].acum; s.vol[v.key].dia += p.vol[v.key].dia; }
+  }
+  return s;
+}
+
+// Mapeo de marca de cobertura -> volumen, para el círculo rojo (acumulado 0 y nuevos 0)
+const VOL_DE = {mi: 'vmi', sp: 'vsp'};
+
+function filaCeldas(d) {
+  let h = `<td class="name">${esc(d.name)}</td>`;
+  h += `<td class="sep">${d.cartera === null ? '—' : nf(d.cartera)}</td>`;
+  for (const b of COB) {
+    const x = d.cob[b.key];
+    h += `<td class="sep">${nf(x.ccc)}</td>` + pctCell(d.cartera, x.ccc);
+    if (b.nuevos) {
+      const cero = x.nuevos === 0 && d.vol[VOL_DE[b.key]].acum === 0;
+      h += `<td>${cero ? '<span class="circ">0</span>' : nf(x.nuevos)}</td>`;
+    }
+  }
+  for (const v of VOL) {
+    const x = d.vol[v.key];
+    const bCob = Object.keys(VOL_DE).find(k => VOL_DE[k] === v.key);
+    const cero = bCob && x.acum === 0 && d.cob[bCob].nuevos === 0;
+    const a = nfd(x.acum);
+    h += `<td class="sep">${cero ? '<span class="circ">' + a + '</span>' : a}</td><td>${nfd(x.dia)}</td>`;
+  }
+  return h;
+}
+
+function render() {
+  const cont = $('contenido');
+  if (!DATA) return;
+  const D = $('dia').value;
+  if (!D) {
+    cont.className = 'empty';
+    cont.textContent = 'El Planificador todavía no tiene venta cargada para este mes.';
+    setStatus('Sin datos para ' + $('mes').selectedOptions[0].textContent);
+    return;
+  }
+  const calc = calcularPromotores(D);
+
+  const usados = new Set();
+  const fila = (name, codigo) => {
+    const kc = norm(codigo), kn = norm(name);
+    let k = calc.has(kc) ? kc : null;
+    if (!k) for (const [kk, v] of calc) if (norm(v.nombre) === kn) { k = kk; break; }
+    if (k) usados.add(k);
+    const cartera = CARTERA ? (CARTERA.get(kc) ?? CARTERA.get(kn) ?? 0) : null;
+    const r = filaVacia(name, cartera);
+    if (k) {
+      const c = calc.get(k);
+      for (const b of COB) r.cob[b.key] = {ccc: c.cob[b.key].ccc.size, nuevos: c.cob[b.key].nuevos.size};
+      for (const v of VOL) r.vol[v.key] = {...c.vol[v.key]};
+    }
+    return r;
+  };
+
+  const grupos = [];
+  if (MESAS) {
+    const porSpv = new Map();
+    for (const m of MESAS) {
+      if (!porSpv.has(m.supervisor)) porSpv.set(m.supervisor, []);
+      porSpv.get(m.supervisor).push(m);
+    }
+    for (const [spv, ps] of porSpv) {
+      if (!SPV_MOSTRAR.some(x => norm(spv).includes(x))) continue;
+      grupos.push({spv, items: ps.map(p => fila(p.promotor, p.codigo))});
+    }
+  } else {
+    // Sin mesas: se listan los promotores tal como vienen del Planificador
+    grupos.push({spv: 'PROMOTORES', items: [...calc.keys()].map(k => fila(calc.get(k).nombre, k))});
+  }
+
+  // Encabezados en tres niveles: COBERTURA / VOLUMEN, marca y métrica
+  const nCob = COB.reduce((n, b) => n + (b.nuevos ? 3 : 2), 0);
+  let html = '<table><thead>';
+  html += `<tr><th rowspan="3" class="name">SDV PROMOTOR</th><th rowspan="3" class="sep">CARTERA</th>` +
+          `<th colspan="${nCob}" class="sep">COBERTURA</th><th colspan="${VOL.length * 2}" class="sep">VOLUMEN</th></tr>`;
+  html += '<tr>' +
+    COB.map(b => `<th colspan="${b.nuevos ? 3 : 2}" class="sep">${b.label}</th>`).join('') +
+    VOL.map(v => `<th colspan="2" class="sep">${v.label}</th>`).join('') + '</tr>';
+  html += '<tr>' +
+    COB.map(b => '<th class="sep">AVANCE</th><th>%</th>' + (b.nuevos ? '<th>NUEVOS</th>' : '')).join('') +
+    VOL.map(() => '<th class="sep">ACUMULADO</th><th>VENTA DIARIA</th>').join('') + '</tr>';
+  html += '</thead><tbody>';
+
+  const todos = [];
+  grupos.forEach((g, gi) => {
+    g.items.sort((a, b) => String(a.name).localeCompare(String(b.name), 'es', {sensitivity: 'base'}));
+    todos.push(...g.items);
+    html += `<tr class="sdv-row" data-g="g${gi}">${filaCeldas(sumar(g.items, g.spv))}</tr>`;
+    for (const p of g.items) html += `<tr class="prom-row g${gi}">${filaCeldas(p)}</tr>`;
+  });
+  html += `<tr class="grand-row">${filaCeldas(sumar(todos, 'JDV'))}</tr></tbody></table>`;
+
+  cont.className = 'table-wrap';
+  cont.innerHTML = html;
+  cont.querySelectorAll('tr.sdv-row').forEach(tr => {
+    tr.onclick = () => cont.querySelectorAll('tr.prom-row.' + tr.dataset.g).forEach(r => r.classList.toggle('open'));
+  });
+  const sinMesa = [...calc.keys()].filter(k => !usados.has(k)).length;
+  setStatus(`Corte ${D.split('-').reverse().join('/')} · venta del Planificador` +
+    (MESAS ? '' : ' · sin mesas') + (CARTERA ? '' : ' · sin cartera') +
+    (MESAS && sinMesa ? ` · ${sinMesa} promotores fuera de estas mesas` : ''));
+}
+
+// ===== Copiar foto y texto del avance =====
+function textoAvance() {
+  const D = $('dia').value; // AAAA-MM-DD, día de corte elegido
+  const [, mm, dd] = D ? D.split('-') : ['', '', ''];
+  const ahora = new Date();
+  const hh = String(ahora.getHours()).padStart(2, '0');
+  const mi = String(ahora.getMinutes()).padStart(2, '0');
+  return `AVANCE MUL/ST PG ${dd}/${mm} ${hh}:${mi}hs`;
+}
+
+$('btnTexto').onclick = async () => {
+  const t = textoAvance();
+  try {
+    await navigator.clipboard.writeText(t);
+    setStatus('Texto copiado: ' + t);
+  } catch (e) {
+    setStatus('No pude copiar el texto automáticamente. Texto: ' + t);
+  }
+};
+
+// Carga html2canvas con dos orígenes por si uno no responde
+function cargarHtml2canvas() {
+  if (typeof html2canvas !== 'undefined') return Promise.resolve();
+  const fuentes = [
+    'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js',
+    'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js'
+  ];
+  return fuentes.reduce((prom, url) => prom.then(() => {
+    if (typeof html2canvas !== 'undefined') return;
+    return new Promise(res => {
+      const sc = document.createElement('script');
+      sc.src = url;
+      sc.onload = res;
+      sc.onerror = res; // pasa al siguiente origen
+      document.head.appendChild(sc);
+    });
+  }), Promise.resolve()).then(() => {
+    if (typeof html2canvas === 'undefined') throw new Error('no se pudo cargar la librería de captura (revisá la conexión)');
+  });
+}
+
+$('btnFoto').onclick = async () => {
+  const tabla = document.querySelector('#contenido.table-wrap');
+  if (!tabla) { setStatus('Todavía no hay tabla para sacar la foto.'); return; }
+  try { await cargarHtml2canvas(); } catch (e) { setStatus('❌ ' + e.message); return; }
+  const btn = $('btnFoto');
+  const orig = btn.textContent;
+  btn.disabled = true; btn.textContent = '⏳ Capturando…';
+  const prevW = tabla.style.width, prevMax = tabla.style.maxWidth, prevOv = tabla.style.overflow;
+  tabla.style.width = 'max-content'; tabla.style.maxWidth = 'none'; tabla.style.overflow = 'visible';
+  try {
+    const canvas = await html2canvas(tabla, {backgroundColor: '#ffffff', scale: 2});
+    const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
+    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard && navigator.clipboard.write) {
+      await navigator.clipboard.write([new ClipboardItem({'image/png': blob})]);
+      setStatus('Foto copiada. Pegala con Ctrl+V y después copiá el texto.');
+    } else {
+      throw new Error('este navegador no copia imágenes');
+    }
+  } catch (e) {
+    // Si no se puede copiar la imagen, se descarga el PNG
+    try {
+      const canvas = await html2canvas(tabla, {backgroundColor: '#ffffff', scale: 2});
+      const a = document.createElement('a');
+      a.href = canvas.toDataURL('image/png');
+      a.download = 'Avance Incentivos.png';
+      a.click();
+      setStatus('No se pudo copiar la foto (' + e.message + '), la descargué como PNG.');
+    } catch (e2) {
+      setStatus('No pude sacar la foto: ' + e2.message);
+    }
+  } finally {
+    tabla.style.width = prevW; tabla.style.maxWidth = prevMax; tabla.style.overflow = prevOv;
+    btn.disabled = false; btn.textContent = orig;
+  }
+};
+
+// ===== Inicio =====
+if (typeof EmcalaAuth !== 'undefined') EmcalaAuth.renderUserBadge('userBadgeContainer');
+poblarMeses();
+actualizarTodo();
+</script>
+</body>
+</html>
