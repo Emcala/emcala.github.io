@@ -1160,7 +1160,7 @@ const UI = {
                 (m.actualizado_por ? ` · subida por <strong>${esc(m.actualizado_por)}</strong>` : '') +
                 (fecha ? ` (${esc(fecha)})` : '');
         } else {
-            el.innerHTML = `<i class="fas fa-hdd"></i> <strong>Base activa:</strong> archivo local <code>clientes.csv</code> (${esc(m.total_clientes || 0)} clientes). Todavía no se subió una base a Supabase.`;
+            el.innerHTML = `<i class="fas fa-triangle-exclamation"></i> <strong>Sin base de clientes:</strong> todavía no se subió una base a Supabase.`;
         }
     },
 
