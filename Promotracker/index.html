@@ -762,6 +762,7 @@
           `${esc(f.domicilio || '')}<br>` +
           `Cliente ${esc(f.cliente)}${f.subcanal ? ' · ' + esc(f.subcanal) : ''}<br>` +
           `Periodicidad: ${f.periodicidad ?? '-'}<br>` +
+          `Última compra: ${esc(textoUltimaCompra(f.ult_compra, compro ? dia : null))}<br>` +
           `${estadoCompra}`
         ).addTo(capaClientesDia);
       });
@@ -773,6 +774,14 @@
         ? `${nombre}: ${filas.length} clientes del ${dia}${resumenCompra}`
         : `${nombre}: sin clientes del ${dia}`;
       renderizarListaLateral();
+    }
+
+    // Última compra del cliente: la fecha del export (CHESS). Si el Planificador marca que compró
+    // el día elegido y ese día es posterior al export, manda el Planificador (el export se carga cada 3 días).
+    function textoUltimaCompra(ultExport, diaCompraPlanif) {
+      const fmt = (iso) => iso.split('-').reverse().join('/');
+      if (diaCompraPlanif && (!ultExport || diaCompraPlanif > ultExport)) return fmt(diaCompraPlanif);
+      return ultExport ? fmt(ultExport) : 'sin dato';
     }
 
     // Normaliza un código de cliente para cruzar Planificador <-> ruta
@@ -1064,13 +1073,15 @@
           L.polyline(seg, { color: colorRecorrido, weight: 4, opacity: 0.85 }).addTo(capaRecorrido);
         }
       }
-      puntos.forEach((p) => {
-        L.circleMarker(p, { radius: 4, color: colorRecorrido, fillOpacity: 1 }).addTo(capaRecorrido);
+      // Cada punto GPS muestra a qué hora pasó por ahí (al pasar el mouse o tocarlo)
+      limpios.forEach((p) => {
+        L.circleMarker([p.lat, p.lng], { radius: 4, color: colorRecorrido, fillOpacity: 1 })
+          .bindTooltip(horaCorta(p.registrado_en)).addTo(capaRecorrido);
       });
       L.circleMarker(puntos[0], { radius: 7, color: '#10b981', weight: 2, fillOpacity: 1 })
-        .bindTooltip('Inicio').addTo(capaRecorrido);
+        .bindTooltip('Inicio · ' + horaCorta(limpios[0].registrado_en)).addTo(capaRecorrido);
       L.circleMarker(puntos[puntos.length - 1], { radius: 7, color: '#ef4444', weight: 2, fillOpacity: 1 })
-        .bindTooltip('Última posición').addTo(capaRecorrido);
+        .bindTooltip('Última posición · ' + horaCorta(limpios[limpios.length - 1].registrado_en)).addTo(capaRecorrido);
 
       map.fitBounds(puntos, { padding: [40, 40] });
     }
@@ -1094,6 +1105,13 @@
         const prev = filas[i - 1], next = filas[i + 1];
         if (!prev || !next) return true;
         return !(velocidadKmh(prev, p) > 60 && velocidadKmh(p, next) > 60);
+      });
+    }
+
+    // Hora HH:MM en hora argentina
+    function horaCorta(ts) {
+      return new Date(ts).toLocaleTimeString('es-AR', {
+        timeZone: 'America/Argentina/Buenos_Aires', hour: '2-digit', minute: '2-digit', hour12: false
       });
     }
 
