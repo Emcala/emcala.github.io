@@ -54,14 +54,12 @@
 <body>
 <div class="top">
   <h1>EMCALA · Incentivos</h1>
-  <label>Mes</label><select id="mes"></select>
-  <label>Día</label><select id="dia" disabled></select>
   <button class="pri" id="btnActualizar">Actualizar</button>
   <button id="btnFoto">📷 Copiar foto</button>
   <button id="btnTexto">📝 Copiar texto</button>
   <div id="userBadgeContainer"></div>
 </div>
-<div id="status">Cargando…</div>
+<div id="status"></div>
 <div class="wrap"><div id="contenido" class="empty">Sincronizando datos del Planificador…</div></div>
 
 <script>
@@ -69,7 +67,6 @@
 const URL_CARTERA = 'https://script.google.com/macros/s/AKfycbwL5ivpzRjy7Q83PcHZWRjWEqyFnNzDY9OlEBUjIeGPgOTl13zkUzJ3SjKt52Jya3NgMA/exec';
 const URL_MESAS   = 'https://script.google.com/macros/s/AKfycbwQ_cArrrXQ8Z1e07cpTYm62TfLkMo0vbrmWRMrWcP7XUfNeE7gqLz81aSmPQfc7tm82g/exec';
 const PLANIFICADOR_URL = 'https://script.google.com/macros/s/AKfycbzePqSmRPZhZJ9LPg6dWr50lf_uGvX8Tt09hbwqKiYJVOa8jt85lyGKRReZ-c_OxMcAcg/exec';
-const MESES_NOMBRE = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 // Solo se muestran las mesas de estos supervisores (sin BDR ni Mayo)
 const SPV_MOSTRAR = ['ARES', 'RIERA', 'AVILA', 'ECEIZA'];
 
@@ -105,29 +102,15 @@ async function fetchJson(url, opts) {
   return JSON.parse(t);
 }
 
-// ===== Selector de mes (mes comercial actual y los dos anteriores) =====
-function poblarMeses() {
-  const actual = getCommercialMonth(emcalaHoy()); // 'YYYY-MM'
-  let [y, m] = actual.split('-').map(Number);
-  const opciones = [];
-  for (let i = 0; i < 3; i++) {
-    opciones.push(`${y}-${String(m).padStart(2, '0')}`);
-    m--; if (m === 0) { m = 12; y--; }
-  }
-  $('mes').innerHTML = opciones.map(v => {
-    const [yy, mm] = v.split('-');
-    return `<option value="${v}">${MESES_NOMBRE[+mm - 1]} ${yy}</option>`;
-  }).join('');
-  $('mes').value = actual;
-}
+// ===== Mes y día de corte =====
+// Mes comercial actual (misma regla que el Planificador) y último día con venta cargada.
+const MES = getCommercialMonth(emcalaHoy()); // 'YYYY-MM'
+let DIA = '';
 
-function poblarDias() {
-  const fechas = new Set();
-  for (const cod in DATA.promotores) for (const f in DATA.promotores[cod].fechas) fechas.add(f);
-  const dias = [...fechas].sort();
-  $('dia').innerHTML = dias.map(d => `<option value="${d}">${d.split('-').reverse().join('/')}</option>`).join('');
-  $('dia').disabled = dias.length === 0;
-  if (dias.length) $('dia').value = dias[dias.length - 1];
+function ultimoDia() {
+  let max = '';
+  for (const cod in DATA.promotores) for (const f in DATA.promotores[cod].fechas) if (f > max) max = f;
+  DIA = max;
 }
 
 // ===== Cargas =====
@@ -150,7 +133,7 @@ async function cargarCarteraMesas() {
 }
 
 async function cargarVenta() {
-  const url = await EmcalaAuth.conToken(`${PLANIFICADOR_URL}?req=incentivos&cMonth=${$('mes').value}&_t=${Date.now()}`);
+  const url = await EmcalaAuth.conToken(`${PLANIFICADOR_URL}?req=incentivos&cMonth=${MES}&_t=${Date.now()}`);
   const j = await fetchJson(url);
   if (EmcalaAuth.sesionRechazada(j, 'Acceso no autorizado')) return false;
   if (j.status !== 'success') throw new Error(j.message || 'respuesta inválida del Planificador');
@@ -161,14 +144,14 @@ async function cargarVenta() {
 async function actualizarTodo() {
   const btn = $('btnActualizar');
   btn.disabled = true;
-  setStatus('Sincronizando datos del Planificador…');
+  setStatus('');
   try {
     const [ventaOk] = await Promise.all([
       cargarVenta(),
       cargarCarteraMesas().catch(e => { setStatus('No pude cargar cartera y mesas (' + e.message + ').'); })
     ]);
     if (!ventaOk) return;
-    poblarDias();
+    ultimoDia();
     render();
   } catch (e) {
     $('contenido').className = 'empty';
@@ -180,8 +163,6 @@ async function actualizarTodo() {
 }
 
 $('btnActualizar').onclick = actualizarTodo;
-$('mes').onchange = actualizarTodo;
-$('dia').onchange = render;
 
 // ===== Cálculo por promotor =====
 // Para el día de corte D: acumulado del mes hasta D y valores del día D.
@@ -271,11 +252,10 @@ function filaCeldas(d) {
 function render() {
   const cont = $('contenido');
   if (!DATA) return;
-  const D = $('dia').value;
+  const D = DIA;
   if (!D) {
     cont.className = 'empty';
     cont.textContent = 'El Planificador todavía no tiene venta cargada para este mes.';
-    setStatus('Sin datos para ' + $('mes').selectedOptions[0].textContent);
     return;
   }
   const calc = calcularPromotores(D);
@@ -344,7 +324,7 @@ function render() {
 
 // ===== Copiar foto y texto del avance =====
 function textoAvance() {
-  const D = $('dia').value; // AAAA-MM-DD, día de corte elegido
+  const D = DIA; // AAAA-MM-DD, último día con venta cargada
   const [, mm, dd] = D ? D.split('-') : ['', '', ''];
   const ahora = new Date();
   const hh = String(ahora.getHours()).padStart(2, '0');
@@ -421,7 +401,6 @@ $('btnFoto').onclick = async () => {
 
 // ===== Inicio =====
 if (typeof EmcalaAuth !== 'undefined') EmcalaAuth.renderUserBadge('userBadgeContainer');
-poblarMeses();
 actualizarTodo();
 </script>
 </body>
