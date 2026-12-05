@@ -100,7 +100,7 @@ const $ = id => document.getElementById(id);
 const norm = s => String(s ?? '').trim().toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const nf  = n => Math.round(n).toLocaleString('es-AR');
-const nfd = n => Number(n).toLocaleString('es-AR', {maximumFractionDigits: 1});
+const nfd = n => Number(n).toLocaleString('es-AR', {maximumFractionDigits: 2}); // volumen con 2 decimales
 const setStatus = t => { $('status').textContent = t; };
 const ids = v => String(v || '').split(',').map(x => x.trim()).filter(Boolean);
 
@@ -241,8 +241,8 @@ const VOL_DE = {mi: 'vmi', sp: 'vsp'};
 
 // esProm: fila de promotor. Solo ahí se marcan las alertas del día.
 function filaCeldas(d, esProm) {
-  // Un valor del día cuenta como 0 si se ve como 0 en la tabla (volumen con 1 decimal)
-  const esCeroDia = n => Math.round(n * 10) === 0;
+  // Un valor del día cuenta como 0 si se ve como 0 en la tabla (volumen con 2 decimales)
+  const esCeroDia = n => Math.round(n * 100) === 0;
   const alerta = esProm && (
     COB.some(b => b.nuevos && d.cob[b.key].nuevos === 0) ||
     VOL.some(v => esCeroDia(d.vol[v.key].dia))
