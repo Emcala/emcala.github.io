@@ -179,7 +179,7 @@
         <div class="kpi-valor" id="kpi-promotores">0</div>
         <div class="kpi-label">Promotores conectados</div>
       </div>
-      <div class="kpi-card">
+      <div class="kpi-card clickable" id="kpi-card-desconectados" title="Ver promotores desconectados">
         <div class="kpi-valor" id="kpi-desconectados" style="color:#f87171;">0</div>
         <div class="kpi-label">Promotores desconectados</div>
       </div>
@@ -264,6 +264,7 @@
     // Planificador (GAS): solo se usa para saber quién compró en el mes (misma fuente que Zonas Surcala)
     const PLANIFICADOR_URL = 'https://script.google.com/macros/s/AKfycbzePqSmRPZhZJ9LPg6dWr50lf_uGvX8Tt09hbwqKiYJVOa8jt85lyGKRReZ-c_OxMcAcg/exec';
     let modoSupervisores = false;       // solo auditor: vista de supervisores
+    let modoDesconectados = false;      // solo auditor: lista de promotores desconectados
     let supervisorSeleccionado = null;  // login del supervisor elegido en esa vista
 
     // Suralnor - Av. Constitución 2270, Manuel Alberti, Buenos Aires
@@ -590,7 +591,7 @@
       // Promotores "regulares": los que tienen un supervisor real asignado (excluye BDR y Mayorista)
       const promotoresConSupervisor = listaPromotoresCompleta.filter((p) => esSupervisorReal(p.supervisor_login));
       const conectadosConSupervisor = promotoresConSupervisor.filter((p) => nombresOnline.has(p.nombre)).length;
-      const desconectadosConSupervisor = promotoresConSupervisor.filter((p) => !nombresOnline.has(p.nombre)).length;
+      const desconectadosConSupervisor = promotoresDesconectados().length;
 
       // Supervisores: logins de supervisor distintos (BDR y MAYO quedan afuera por esSupervisorReal)
       const supervisoresDistintos = new Set(promotoresConSupervisor.map((p) => p.supervisor_login));
@@ -860,6 +861,10 @@
         renderizarListaSupervisores(cont);
         return;
       }
+      if (perfilActual && perfilActual.rol === 'auditor' && modoDesconectados) {
+        renderizarListaDesconectados(cont);
+        return;
+      }
       const visibles = ultimasPosiciones.filter((i) => itemVisible(i) && i.tipo === 'promotor' && i.nombre);
 
       // Si es supervisor, también mostramos en la lista a los promotores a cargo que
@@ -913,8 +918,71 @@
     // ==========================================================
     // VISTA DE SUPERVISORES (solo auditor)
     // ==========================================================
+    // ==========================================================
+    // PROMOTORES DESCONECTADOS (solo auditor): click en la tarjeta del KPI
+    // ==========================================================
+    // Mismo criterio que el KPI: promotores con supervisor real (sin BDR ni MAYO) que no están online
+    function promotoresDesconectados() {
+      const online = new Set(ultimasPosiciones.filter((p) => p.tipo === 'promotor').map((p) => p.nombre));
+      return listaPromotoresCompleta
+        .filter((p) => esSupervisorReal(p.supervisor_login) && !online.has(p.nombre))
+        .sort((a, b) => a.nombre.localeCompare(b.nombre));
+    }
+
+    function toggleModoDesconectados() {
+      if (!perfilActual || perfilActual.rol !== 'auditor') return;
+      modoDesconectados = !modoDesconectados;
+      if (modoDesconectados && modoSupervisores) toggleModoSupervisores(); // una vista a la vez
+      document.getElementById('kpi-card-desconectados').classList.toggle('activo', modoDesconectados);
+      if (!modoDesconectados) document.getElementById('titulo-lista').textContent = TITULO_LISTA_BASE;
+      renderizarListaLateral();
+      if (modoDesconectados && esMobile()) toggleSidebar(true);
+    }
+
+    function renderizarListaDesconectados(cont) {
+      const lista = promotoresDesconectados();
+      document.getElementById('titulo-lista').textContent = `Promotores desconectados (${lista.length})`;
+      cont.innerHTML = '';
+      if (!lista.length) {
+        cont.innerHTML = '<div class="prom-item" style="cursor:default; color:var(--muted);">Están todos conectados</div>';
+        return;
+      }
+      lista.forEach((p) => {
+        // Si transmitió hoy y se cortó, viene en ultimosDesconectados con su última hora
+        const info = ultimosDesconectados.find((d) => d.nombre === p.nombre);
+        const alerta = info && info.minutosSinTransmitir >= 40;
+        const detalle = info
+          ? `Última señal: ${esc(info.ultimaVezVisto || '-')}${alerta ? ' · hace ' + Number(info.minutosSinTransmitir) + ' min' : ''}`
+          : 'Sin señal hoy';
+        const color = obtenerColorSupervisor(p.supervisor_nombre, p.supervisor_login);
+        const div = document.createElement('div');
+        div.className = 'prom-item' + (promotorSeleccionado === p.nombre ? ' selected' : '');
+        div.innerHTML = `
+          <div class="dot offline"></div>
+          <div class="nombre">
+            <div>${esc(p.nombre)}</div>
+            <div style="font-size:10px; color:${color}; font-weight:600; margin-top:2px;">${esc(p.supervisor_nombre || '')}</div>
+            <div style="font-size:10px; color:${alerta ? '#f87171' : 'var(--muted)'}; font-weight:500; margin-top:2px;">${detalle}</div>
+          </div>
+        `;
+        div.onclick = () => {
+          const marker = marcadoresPromotores[p.nombre];
+          if (marker) { map.setView(marker.getLatLng(), 15); marker.openPopup(); }
+          seleccionarPromotor(p.nombre);
+          if (esMobile()) toggleSidebar(false);
+        };
+        cont.appendChild(div);
+      });
+    }
+
+    document.getElementById('kpi-card-desconectados').addEventListener('click', toggleModoDesconectados);
+
     function toggleModoSupervisores() {
       if (!perfilActual || perfilActual.rol !== 'auditor') return;
+      if (!modoSupervisores && modoDesconectados) {  // una vista a la vez
+        modoDesconectados = false;
+        document.getElementById('kpi-card-desconectados').classList.remove('activo');
+      }
       modoSupervisores = !modoSupervisores;
       supervisorSeleccionado = null;
       promotorSeleccionado = null;
