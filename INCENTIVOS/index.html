@@ -49,6 +49,14 @@
   /* Separadores entre cartera, marcas y COBERTURA / VOLUMEN */
   .sep{border-left:2px solid #0B2559}
   #userBadgeContainer{margin-left:4px}
+  /* Aviso de foto copiada (igual al del Planificador) */
+  .toast-container{position:fixed;bottom:20px;right:20px;z-index:9999;background:rgba(15,23,42,.95);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.15);border-radius:12px;padding:14px 18px;box-shadow:0 10px 30px rgba(0,0,0,.5);color:#fff;display:flex;flex-direction:column;gap:8px;font-family:'Bricolage Grotesque',sans-serif;font-size:13px;width:340px;transform:translateY(100px);opacity:0;transition:all .4s cubic-bezier(.175,.885,.32,1.275)}
+  .toast-container.show{transform:translateY(0);opacity:1}
+  .toast-title{font-weight:800;font-size:15px;color:#22c55e;display:flex;align-items:center;gap:6px}
+  .toast-body{color:#cbd5e1;line-height:1.35}
+  .toast-btn{background:var(--acc);color:#fff;border:none;padding:9px 12px;border-radius:8px;font-weight:700;cursor:pointer;font-family:inherit;font-size:13px;text-transform:none;text-align:center;transition:all .2s;margin-top:4px}
+  .toast-btn:hover{background:#2575c0}
+  .toast-btn.copied{background:#22c55e}
 </style>
 </head>
 <body>
@@ -342,6 +350,39 @@ $('btnTexto').onclick = async () => {
   }
 };
 
+// Aviso de foto copiada con botón para copiar el texto (igual al del Planificador)
+function showCopyToast(textStr) {
+  const oldToast = document.getElementById('emcala-toast');
+  if (oldToast) oldToast.remove();
+  const toast = document.createElement('div');
+  toast.id = 'emcala-toast';
+  toast.className = 'toast-container';
+  toast.innerHTML = `
+    <div class="toast-title">📸 ¡Foto Copiada para WhatsApp!</div>
+    <div class="toast-body">La tabla se copió al portapapeles. Ya podés pegarla con <b>Ctrl+V</b> en tu chat.</div>
+    <button class="toast-btn" id="toast-btn-copy-txt">📋 Copiar Título</button>
+  `;
+  document.body.appendChild(toast);
+  setTimeout(() => toast.classList.add('show'), 50);
+  const cerrar = () => {
+    toast.classList.remove('show');
+    setTimeout(() => { if (toast.parentNode) toast.remove(); }, 400);
+  };
+  const copyBtn = toast.querySelector('#toast-btn-copy-txt');
+  copyBtn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(textStr);
+      copyBtn.innerHTML = '✅ ¡Texto Copiado! ✓';
+      copyBtn.classList.add('copied');
+      setTimeout(cerrar, 1500);
+    } catch (err) {
+      setStatus('No pude copiar el texto automáticamente. Texto: ' + textStr);
+    }
+  });
+  // Se cierra solo a los 20 segundos
+  setTimeout(() => { if (toast.parentNode) cerrar(); }, 20000);
+}
+
 // Carga html2canvas con dos orígenes por si uno no responde
 function cargarHtml2canvas() {
   if (typeof html2canvas !== 'undefined') return Promise.resolve();
@@ -377,7 +418,8 @@ $('btnFoto').onclick = async () => {
     const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
     if (typeof ClipboardItem !== 'undefined' && navigator.clipboard && navigator.clipboard.write) {
       await navigator.clipboard.write([new ClipboardItem({'image/png': blob})]);
-      setStatus('Foto copiada. Pegala con Ctrl+V y después copiá el texto.');
+      setStatus('');
+      showCopyToast(textoAvance());
     } else {
       throw new Error('este navegador no copia imágenes');
     }
