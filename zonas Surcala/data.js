@@ -1,7 +1,7 @@
 // ============================================
 // DATA SERVICE - Zonas Surcala
-// Los clientes se cargan desde clientes.csv (mismo directorio).
-// Para actualizar las mesas: reemplazar ese archivo, sin tocar código.
+// Los clientes se cargan desde Supabase (tabla zonas_surcala_base, id 'actual').
+// Para actualizar la base: subir el CSV de Axum desde el botón de carga del mapa.
 // ============================================
 
 
@@ -278,45 +278,32 @@ const DataService = {
         });
     },
 
-    baseMeta: { origen: 'local', actualizado_por: null, actualizado_el: null, total_clientes: 0 },
+    baseMeta: { origen: null, actualizado_por: null, actualizado_el: null, total_clientes: 0 },
 
     async loadData() {
-        // 1) Intentar cargar la base general desde Supabase (tabla zonas_surcala_base)
-        if (supabaseClient) {
-            try {
-                const { data, error } = await supabaseClient
-                    .from('zonas_surcala_base')
-                    .select('csv_text, total_clientes, actualizado_por, actualizado_el')
-                    .eq('id', 'actual')
-                    .maybeSingle();
+        // Única fuente: la base general en Supabase (tabla zonas_surcala_base).
+        // Ya no hay clientes.csv local de respaldo: era una base vieja y mostraba carteras desactualizadas.
+        if (!supabaseClient) throw new Error('El cliente de Supabase no está disponible.');
 
-                if (!error && data && data.csv_text) {
-                    const parsedCloud = this.parseClientesCsv(data.csv_text);
-                    if (parsedCloud.length > 0) {
-                        this.baseMeta = {
-                            origen: 'supabase',
-                            actualizado_por: data.actualizado_por || 'Usuario',
-                            actualizado_el: data.actualizado_el || null,
-                            total_clientes: parsedCloud.length
-                        };
-                        this.processRawClients(parsedCloud);
-                        return;
-                    }
-                }
-            } catch (err) {
-                console.warn('[Zonas Surcala] No se pudo leer zonas_surcala_base de Supabase, usando clientes.csv local:', err);
-            }
-        }
+        const { data, error } = await supabaseClient
+            .from('zonas_surcala_base')
+            .select('csv_text, total_clientes, actualizado_por, actualizado_el')
+            .eq('id', 'actual')
+            .maybeSingle();
 
-        // 2) Fallback: cargar clientes.csv local
-        const res = await fetch('clientes.csv', { cache: 'no-cache' });
-        if (!res.ok) throw new Error('No se pudo cargar clientes.csv (HTTP ' + res.status + ')');
-        const parsed = this.parseClientesCsv(await res.text());
-        if (parsed.length === 0) {
-            throw new Error('clientes.csv no tiene filas de datos (¿se rompió el export?)');
-        }
-        this.baseMeta = { origen: 'local', actualizado_por: null, actualizado_el: null, total_clientes: parsed.length };
-        this.processRawClients(parsed);
+        if (error) throw new Error('No se pudo leer la base de clientes de Supabase: ' + (error.message || error));
+        if (!data || !data.csv_text) throw new Error('Todavía no hay una base de clientes cargada en Supabase.');
+
+        const parsedCloud = this.parseClientesCsv(data.csv_text);
+        if (parsedCloud.length === 0) throw new Error('La base de clientes de Supabase no tiene filas válidas.');
+
+        this.baseMeta = {
+            origen: 'supabase',
+            actualizado_por: data.actualizado_por || 'Usuario',
+            actualizado_el: data.actualizado_el || null,
+            total_clientes: parsedCloud.length
+        };
+        this.processRawClients(parsedCloud);
     },
 
     // Reemplaza la base general en Supabase (valida formato antes de subir)

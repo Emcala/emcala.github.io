@@ -26,12 +26,12 @@ document.addEventListener('DOMContentLoaded', () => {
         // Init UI
         UI.init();
 
-        // Cargar clientes desde clientes.csv
+        // Cargar clientes desde la base de Supabase
         try {
             await DataService.loadData();
         } catch (e) {
             console.error('[Zonas Surcala] No se pudieron cargar los clientes:', e);
-            alert('No se pudieron cargar los clientes (clientes.csv).\nVerificá que el archivo esté junto al index.html y recargá la página.');
+            alert('No se pudieron cargar los clientes.\n' + (e && e.message ? e.message : '') + '\nRecargá la página; si sigue, revisá la sesión o subí la base desde el botón de carga.');
             return;
         }
 
