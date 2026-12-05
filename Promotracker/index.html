@@ -250,6 +250,7 @@
     // ESTADO GLOBAL
     // ==========================================================
     let perfilActual = null;
+    let miUsuario = '';
     let userIdActual = null;
     let cerrando = false;
     let map = null;
@@ -330,6 +331,7 @@
 
       const { data: sessionData } = await supabaseClient.auth.getSession();
       const email = sessionData.session.user.email;
+      miUsuario = emailToUsuario(email); // ej. SDVKT20: es el mismo usuario con el que transmite su GPS
       document.getElementById('user-badge-text').innerHTML =
         `<strong>${esc(perfil.nombre)}</strong> (${esc(emailToUsuario(email))})`;
 
@@ -465,6 +467,13 @@
       return SUPERVISOR_COLORES.DEFAULT;
     }
 
+    // BDR y MAYO son grupos de promotores, no supervisores. Tienen supervisor_login en la tabla
+    // promotores porque la cuenta BDR lo usa para ver a sus promotores, pero no cuentan como supervisor.
+    const GRUPOS_NO_SUPERVISOR = new Set(['BDR', 'MAYO']);
+    function esSupervisorReal(login) {
+      return !!login && !GRUPOS_NO_SUPERVISOR.has(String(login).toUpperCase().trim());
+    }
+
     function obtenerColorPromotor(item) {
       // Los supervisores ven a sus promotores en el azul institucional habitual
       if (!perfilActual || perfilActual.rol !== 'auditor') {
@@ -579,11 +588,11 @@
       );
 
       // Promotores "regulares": los que tienen un supervisor real asignado (excluye BDR y Mayorista)
-      const promotoresConSupervisor = listaPromotoresCompleta.filter((p) => p.supervisor_login);
+      const promotoresConSupervisor = listaPromotoresCompleta.filter((p) => esSupervisorReal(p.supervisor_login));
       const conectadosConSupervisor = promotoresConSupervisor.filter((p) => nombresOnline.has(p.nombre)).length;
       const desconectadosConSupervisor = promotoresConSupervisor.filter((p) => !nombresOnline.has(p.nombre)).length;
 
-      // Supervisores: cantidad de logins de supervisor distintos (Mayorista/BDR no tienen login, quedan afuera solos)
+      // Supervisores: logins de supervisor distintos (BDR y MAYO quedan afuera por esSupervisorReal)
       const supervisoresDistintos = new Set(promotoresConSupervisor.map((p) => p.supervisor_login));
 
       // BDR: en la práctica solo se monitorea a Vedia Elizabeth
@@ -607,8 +616,8 @@
       if (item.tipo === 'promotor') {
         return (perfilActual.promotores_a_cargo || []).includes(item.nombre);
       }
-      // Para supervisores, no mostramos la posición de OTROS supervisores
-      return false;
+      // El supervisor se ve a sí mismo; a los OTROS supervisores no
+      return item.tipo === 'supervisor' && String(item.usuario || '').toUpperCase() === miUsuario;
     }
 
     // Actualiza un marcador existente solo en lo que cambió (posición, ícono, popup)
@@ -917,10 +926,10 @@
     }
 
     function renderizarListaSupervisores(cont) {
-      // Supervisores con login real (Mayorista y BDR no tienen login y quedan afuera)
+      // Supervisores reales (BDR y MAYO quedan afuera por esSupervisorReal)
       const porLogin = new Map();
       listaPromotoresCompleta.forEach((p) => {
-        if (p.supervisor_login && !porLogin.has(p.supervisor_login)) {
+        if (esSupervisorReal(p.supervisor_login) && !porLogin.has(p.supervisor_login)) {
           porLogin.set(p.supervisor_login, p.supervisor_nombre || p.supervisor_login);
         }
       });
@@ -944,6 +953,13 @@
       });
       const lista = [...porLogin.entries()].sort((a, b) => a[1].localeCompare(b[1]));
 
+      // BDR: no es supervisor, pero el auditor lo ve como un grupo más (al final de la lista).
+      // Al tocarlo se ven el BDR y sus promotores REF. "Online" = el BDR está transmitiendo.
+      if (listaPromotoresCompleta.some((p) => String(p.supervisor_login || '').toUpperCase() === 'BDR')) {
+        lista.push(['BDR', 'BDR']);
+        if (ultimasPosiciones.some((p) => p.tipo === 'promotor' && p.nombre === 'VEDIA ELIZABETH')) online.add('BDR');
+      }
+
       cont.innerHTML = '';
       lista.forEach(([login, nombre]) => {
         const div = document.createElement('div');
@@ -952,7 +968,7 @@
           <div class="dot ${online.has(login) ? 'online' : 'offline'}"></div>
           <div class="nombre">
             <div>${esc(nombre)}</div>
-            <div style="font-size:10px; color:var(--muted); margin-top:2px;">${esc(login)}</div>
+            ${login !== nombre ? `<div style="font-size:10px; color:var(--muted); margin-top:2px;">${esc(login)}</div>` : ''}
           </div>
         `;
         div.onclick = () => seleccionarSupervisor(login);
