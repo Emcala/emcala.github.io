@@ -45,7 +45,8 @@
   .progress-bar-fill{position:absolute;top:0;left:0;height:100%;border-radius:3px;z-index:0}
   .progress-cell span{position:relative;z-index:1;color:#fff;font-size:11.5px;font-weight:800;letter-spacing:.5px;text-shadow:0 1px 2px rgba(0,0,0,.7),0 0 1px #000}
   .note{color:rgba(255,255,255,.6);font-size:11px;margin:10px auto 0;max-width:900px;text-align:center}
-  .circ{display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:26px;padding:0 4px;border-radius:50%;background:#dc2626;color:#fff;font-weight:800}
+  /* Círculo rojo: entra en la altura normal de la fila (no la agranda) */
+  .circ{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 3px;margin:-3px 0;vertical-align:middle;border-radius:9px;background:#dc2626;color:#fff;font-weight:800;font-size:12px;line-height:1}
   /* Separadores entre cartera, marcas y COBERTURA / VOLUMEN */
   .sep{border-left:2px solid #0B2559}
   #userBadgeContainer{margin-left:4px}
