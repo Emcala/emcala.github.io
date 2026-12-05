@@ -611,6 +611,15 @@
       return false;
     }
 
+    // Actualiza un marcador existente solo en lo que cambió (posición, ícono, popup)
+    function actualizarMarcador(marker, item, estado, crearIconoFn, popupHtml) {
+      const pos = marker.getLatLng();
+      if (pos.lat !== item.lat || pos.lng !== item.lng) marker.setLatLng([item.lat, item.lng]);
+      const claveIcono = estado + '|' + (item.supervisor_login || '') + '|' + (item.supervisor_nombre || '');
+      if (marker._claveIcono !== claveIcono) { marker.setIcon(crearIconoFn()); marker._claveIcono = claveIcono; }
+      if (marker._popupHtml !== popupHtml) { marker.setPopupContent(popupHtml); marker._popupHtml = popupHtml; }
+    }
+
     function renderizarMarcadores() {
       const visibles = ultimasPosiciones.filter(itemVisible);
       const nombresActuales = new Set();
@@ -642,9 +651,7 @@
              <button class="popup-btn" style="margin-top:6px; background:#10b981;" onclick="abrirEnGoogleMaps(${Number(item.lat)}, ${Number(item.lng)})"><i class="fa-solid fa-car"></i> Cómo llegar</button>`;
 
         if (marcadoresPromotores[clave]) {
-          marcadoresPromotores[clave].setLatLng([item.lat, item.lng]);
-          marcadoresPromotores[clave].setIcon(crearIcono(item));
-          marcadoresPromotores[clave].setPopupContent(popupHtml);
+          actualizarMarcador(marcadoresPromotores[clave], item, 'on', () => crearIcono(item), popupHtml);
         } else {
           const marker = L.marker([item.lat, item.lng], { icon: crearIcono(item) }).addTo(map);
           marker.bindPopup(popupHtml);
@@ -675,9 +682,8 @@
              <button class="popup-btn" style="margin-top:6px; background:#10b981;" onclick="abrirEnGoogleMaps(${Number(item.lat)}, ${Number(item.lng)})"><i class="fa-solid fa-car"></i> Cómo llegar</button>`;
 
         if (marcadoresPromotores[clave]) {
-          marcadoresPromotores[clave].setLatLng([item.lat, item.lng]);
-          marcadoresPromotores[clave].setIcon(crearIconoDesconectado(conAlerta, item));
-          marcadoresPromotores[clave].setPopupContent(popupHtml);
+          actualizarMarcador(marcadoresPromotores[clave], item, 'off' + (conAlerta ? '!' : ''),
+            () => crearIconoDesconectado(conAlerta, item), popupHtml);
         } else {
           const marker = L.marker([item.lat, item.lng], { icon: crearIconoDesconectado(conAlerta, item) }).addTo(map);
           marker.bindPopup(popupHtml);
@@ -729,12 +735,12 @@
       const titulo = document.getElementById('titulo-lista');
       titulo.textContent = 'Cargando clientes de ' + nombre + '...';
 
-      // Ruta (Supabase) y compras del día (Planificador) se piden en paralelo
+      // La compra (Planificador, GAS) tarda varios segundos: se pide ya, pero NO se la espera para dibujar
       const dia = diaSeleccionado();
-      const [{ data, error }, comprados] = await Promise.all([
-        supabaseClient.rpc('ruta_del_dia', { p_fecha: dia }),
-        codigosCompradosDelDia(dia)
-      ]);
+      const promesaCompras = codigosCompradosDelDia(dia);
+
+      // Solo los clientes de este promotor (Supabase filtra por VND: ~30 filas en vez de ~1000)
+      const { data, error } = await supabaseClient.rpc('ruta_del_dia', { p_fecha: dia, p_vnd: String(vend) });
       if (error) {
         console.error('Error leyendo ruta_del_dia:', error.message);
         titulo.textContent = 'No se pudo cargar los clientes';
@@ -743,37 +749,49 @@
       // Si mientras tanto tocaron otro promotor, no pisamos la selección nueva
       if (promotorClientesDia !== nombre) return;
 
-      const filas = (data || []).filter((f) => f.vnd === String(vend));
-
+      const filas = data || [];
       capaClientesDia = L.layerGroup().addTo(map);
-      let nCompraron = 0;
-      filas.forEach((f) => {
-        // compro: true/false según el Planificador; null si no hay datos de compra
-        const compro = comprados ? comprados.has(normCodigo(f.cliente)) : null;
-        if (compro) nCompraron++;
-        const color = compro ? '#10b981' : (compro === null ? '#20b2aa' : '#94a3b8');
-        const estadoCompra = compro === null
-          ? 'Compra: sin datos del Planificador'
-          : (compro ? 'Compró cerveza o NABS ese día' : 'No compró ese día');
-        L.circleMarker([f.lat, f.lng], {
-          radius: 6, color: '#0d6e6e', fillColor: color, fillOpacity: 0.95, weight: 1
-        }).bindPopup(
-          `<strong>${esc(f.razon_social || '')}</strong><br>` +
-          `${esc(f.domicilio || '')}<br>` +
-          `Cliente ${esc(f.cliente)}${f.subcanal ? ' · ' + esc(f.subcanal) : ''}<br>` +
-          `Periodicidad: ${f.periodicidad ?? '-'}<br>` +
-          `Última compra: ${esc(textoUltimaCompra(f.ult_compra, compro ? dia : null))}<br>` +
-          `${estadoCompra}`
-        ).addTo(capaClientesDia);
+      const marcadores = filas.map((f) => {
+        const m = L.circleMarker([f.lat, f.lng], { radius: 6, color: '#0d6e6e', weight: 1, fillOpacity: 0.95 });
+        pintarCliente(m, f, dia, undefined);
+        return m.addTo(capaClientesDia);
       });
       if (filas.length) {
         map.fitBounds(L.latLngBounds(filas.map((f) => [f.lat, f.lng])), { padding: [40, 40] });
       }
-      const resumenCompra = comprados === null ? '' : ` · ${nCompraron} compraron ese día`;
-      titulo.textContent = filas.length
-        ? `${nombre}: ${filas.length} clientes del ${dia}${resumenCompra}`
-        : `${nombre}: sin clientes del ${dia}`;
+      const base = filas.length ? `${nombre}: ${filas.length} clientes del ${dia}` : `${nombre}: sin clientes del ${dia}`;
+      titulo.textContent = base + (filas.length ? ' · consultando compras...' : '');
       renderizarListaLateral();
+      if (!filas.length) return;
+
+      // Cuando llega el Planificador, se colorean los mismos puntos (sin redibujar)
+      const comprados = await promesaCompras;
+      if (promotorClientesDia !== nombre || !capaClientesDia) return;
+      let nCompraron = 0;
+      filas.forEach((f, i) => {
+        const compro = comprados ? comprados.has(normCodigo(f.cliente)) : null;
+        if (compro) nCompraron++;
+        pintarCliente(marcadores[i], f, dia, compro);
+      });
+      titulo.textContent = base + (comprados === null ? '' : ` · ${nCompraron} compraron ese día`);
+    }
+
+    // Color y popup de un cliente. compro: true/false según el Planificador,
+    // null si no hay datos, undefined mientras se consulta.
+    function pintarCliente(marcador, f, dia, compro) {
+      const color = compro ? '#10b981' : (compro === false ? '#94a3b8' : '#20b2aa');
+      const estadoCompra = compro === undefined ? 'Compra: consultando el Planificador...'
+        : compro === null ? 'Compra: sin datos del Planificador'
+        : (compro ? 'Compró cerveza o NABS ese día' : 'No compró ese día');
+      marcador.setStyle({ fillColor: color });
+      const html =
+        `<strong>${esc(f.razon_social || '')}</strong><br>` +
+        `${esc(f.domicilio || '')}<br>` +
+        `Cliente ${esc(f.cliente)}${f.subcanal ? ' · ' + esc(f.subcanal) : ''}<br>` +
+        `Periodicidad: ${f.periodicidad ?? '-'}<br>` +
+        `Última compra: ${esc(textoUltimaCompra(f.ult_compra, compro ? dia : null))}<br>` +
+        `${estadoCompra}`;
+      if (marcador.getPopup()) marcador.setPopupContent(html); else marcador.bindPopup(html);
     }
 
     // Última compra del cliente: la fecha del export (CHESS). Si el Planificador marca que compró
@@ -1033,6 +1051,7 @@
 
       const inicio = `${fecha}T00:00:00-03:00`;
       const fin = `${fecha}T23:59:59-03:00`;
+      const pedido = ++pedidoRecorrido; // si tocan a otro mientras carga, gana el último click
 
       const { data, error } = await supabaseClient
         .from('posiciones')
@@ -1043,12 +1062,18 @@
         .lte('registrado_en', fin)
         .order('registrado_en', { ascending: true });
 
+      if (pedido !== pedidoRecorrido) return;
+
       if (capaRecorrido) {
         map.removeLayer(capaRecorrido);
         capaRecorrido = null;
       }
 
-      if (error || !data || data.length === 0) return;
+      if (error) { console.error('Error leyendo recorrido:', error.message); return; }
+      if (!data || data.length === 0) {
+        avisoMapa(`${nombre}: sin recorrido GPS el ${fecha.split('-').reverse().join('/')}`);
+        return;
+      }
 
       let colorRecorrido = tipo === 'supervisor' ? '#f59e0b' : '#38bdf8';
       if (tipo === 'promotor' && perfilActual && perfilActual.rol === 'auditor') {
@@ -1115,11 +1140,23 @@
       });
     }
 
+    let pedidoRecorrido = 0;
+
+    // Aviso corto sobre el mapa (se va solo)
+    function avisoMapa(texto) {
+      const centro = map.getCenter();
+      L.popup({ closeButton: false, autoClose: true })
+        .setLatLng(centro).setContent(esc(texto)).openOn(map);
+      setTimeout(() => map.closePopup(), 3500);
+    }
+
     function cerrarRecorrido() {
+      pedidoRecorrido++; // descarta un recorrido que todavía esté cargando
       if (capaRecorrido) {
         map.removeLayer(capaRecorrido);
         capaRecorrido = null;
       }
+      quitarClientesDia(); // también saca los clientes del promotor
       promotorSeleccionado = null;
       renderizarListaLateral();
     }
@@ -1127,7 +1164,8 @@
     document.getElementById('fecha-recorrido').addEventListener('change', () => {
       codigosCompradosDelDia(diaSeleccionado()); // precarga la compra del nuevo día
       if (promotorSeleccionado) {
-        verRecorrido(promotorSeleccionado);
+        // Recorrido Y clientes del nuevo día (antes solo cambiaba el recorrido)
+        seleccionarPromotor(promotorSeleccionado);
       } else {
         alert('Ahora tocá a un promotor o supervisor (en la lista o en el mapa) para ver su recorrido de ese día.');
       }
