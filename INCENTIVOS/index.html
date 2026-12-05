@@ -45,8 +45,6 @@
   .progress-bar-fill{position:absolute;top:0;left:0;height:100%;border-radius:3px;z-index:0}
   .progress-cell span{position:relative;z-index:1;color:#fff;font-size:11.5px;font-weight:800;letter-spacing:.5px;text-shadow:0 1px 2px rgba(0,0,0,.7),0 0 1px #000}
   .note{color:rgba(255,255,255,.6);font-size:11px;margin:10px auto 0;max-width:900px;text-align:center}
-  /* Círculo rojo: entra en la altura normal de la fila (no la agranda) */
-  .circ{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 3px;margin:-3px 0;vertical-align:middle;border-radius:3px;background:#dc2626;color:#fff;font-weight:800;font-size:12px;line-height:1}
   /* Alertas del día (solo filas de promotor): nombre y ceros en rojo */
   tr.prom-row td.name.alerta{color:#dc2626;font-weight:800}
   tr.prom-row td.cero-rojo{color:#dc2626;font-weight:800}
@@ -236,35 +234,30 @@ function sumar(items, name) {
   return s;
 }
 
-// Mapeo de marca de cobertura -> volumen, para el círculo rojo (acumulado 0 y nuevos 0)
-const VOL_DE = {mi: 'vmi', sp: 'vsp'};
-
-// esProm: fila de promotor. Solo ahí se marcan las alertas del día.
+// esProm: fila de promotor. Solo ahí se marcan en rojo los ceros y el nombre.
 function filaCeldas(d, esProm) {
-  // Un valor del día cuenta como 0 si se ve como 0 en la tabla (volumen con 2 decimales)
-  const esCeroDia = n => Math.round(n * 100) === 0;
+  // Un volumen cuenta como 0 si se ve como 0 en la tabla (2 decimales)
+  const esCeroVol = n => Math.round(n * 100) === 0;
+  // Celda numérica: en filas de promotor, el 0 va en rojo
+  const celda = (texto, esCero, sep) => {
+    const cls = [sep ? 'sep' : '', esProm && esCero ? 'cero-rojo' : ''].filter(Boolean).join(' ');
+    return `<td${cls ? ` class="${cls}"` : ''}>${texto}</td>`;
+  };
+  // Alerta del día: 0 en NUEVOS o en VENTA DIARIA de alguna marca -> nombre en rojo
   const alerta = esProm && (
     COB.some(b => b.nuevos && d.cob[b.key].nuevos === 0) ||
-    VOL.some(v => esCeroDia(d.vol[v.key].dia))
+    VOL.some(v => esCeroVol(d.vol[v.key].dia))
   );
   let h = `<td class="name${alerta ? ' alerta' : ''}">${esc(d.name)}</td>`;
   h += `<td class="sep">${d.cartera === null ? '—' : nf(d.cartera)}</td>`;
   for (const b of COB) {
     const x = d.cob[b.key];
-    h += `<td class="sep">${nf(x.ccc)}</td>` + pctCell(d.cartera, x.ccc);
-    if (b.nuevos) {
-      const cero = x.nuevos === 0 && d.vol[VOL_DE[b.key]].acum === 0;
-      const rojo = esProm && !cero && x.nuevos === 0;
-      h += `<td${rojo ? ' class="cero-rojo"' : ''}>${cero ? '<span class="circ">0</span>' : nf(x.nuevos)}</td>`;
-    }
+    h += celda(nf(x.ccc), x.ccc === 0, true) + pctCell(d.cartera, x.ccc);
+    if (b.nuevos) h += celda(nf(x.nuevos), x.nuevos === 0, false);
   }
   for (const v of VOL) {
     const x = d.vol[v.key];
-    const bCob = Object.keys(VOL_DE).find(k => VOL_DE[k] === v.key);
-    const cero = bCob && x.acum === 0 && d.cob[bCob].nuevos === 0;
-    const a = nfd(x.acum);
-    const rojoDia = esProm && esCeroDia(x.dia);
-    h += `<td class="sep">${cero ? '<span class="circ">' + a + '</span>' : a}</td><td${rojoDia ? ' class="cero-rojo"' : ''}>${nfd(x.dia)}</td>`;
+    h += celda(nfd(x.acum), esCeroVol(x.acum), true) + celda(nfd(x.dia), esCeroVol(x.dia), false);
   }
   return h;
 }
