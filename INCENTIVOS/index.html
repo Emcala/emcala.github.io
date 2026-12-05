@@ -308,7 +308,7 @@ function render() {
     COB.map(b => `<th colspan="${b.nuevos ? 3 : 2}" class="sep">${b.label}</th>`).join('') +
     VOL.map(v => `<th colspan="2" class="sep">${v.label}</th>`).join('') + '</tr>';
   html += '<tr>' +
-    COB.map(b => '<th class="sep">AVANCE</th><th>%</th>' + (b.nuevos ? '<th>NUEVOS</th>' : '')).join('') +
+    COB.map(b => '<th class="sep">CCC</th><th>AVANCE</th>' + (b.nuevos ? '<th>NUEVOS</th>' : '')).join('') +
     VOL.map(() => '<th class="sep">ACUMULADO</th><th>VENTA DIARIA</th>').join('') + '</tr>';
   html += '</thead><tbody>';
 
