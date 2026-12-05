@@ -470,7 +470,7 @@
             // INCENTIVOS: los guarda el GAS en columnas propias de KPIs; el Planificador no los muestra
             'ccc-ids-brahmaft': Array.from(pSales.cliBrahmaFT).join(','),
             'vol-michelob': +(pSales.volMichelob || 0).toFixed(4), 'vol-stellapg': +(pSales.volStellaPG || 0).toFixed(4),
-            'vol-brahmaft': +(pSales.volBrahmaFT || 0).toFixed(4), 'vol-balanced': +bcSum.toFixed(4),
+            'vol-brahmaft': +(pSales.volBrahmaFT || 0).toFixed(4),
             'ccc-ids-value': Array.from(pSales.cliMixValue).join(','), 'ccc-ids-core': Array.from(pSales.cliMixCore).join(','), 'ccc-ids-coreplus': Array.from(pSales.cliMixCorePlus).join(','), 'ccc-ids-premium': Array.from(pSales.cliMixPremium).join(','), 'ccc-ids-superpremium': Array.from(pSales.cliMixSuperPremium).join(','),
             'tbd-cerveza': pSales.txTotalCerveza.size, 'tbd-core': pSales.txCore.size, 'tbd-value': pSales.txValue.size, 'tbd-abovecore': pSales.txAboveCore.size, 'tbd-latones': pSales.txLatones.size, 'tbd-balanced': pSales.txBalanced.size, 'tbd-nabs': pSales.txNabs.size,
             'cv-cerveza': pSales.cvClientsCerveza.size, 'cv-core': pSales.cvClientsCore.size, 'cv-value': pSales.cvClientsValue.size, 'cv-abovecore': pSales.cvClientsAboveCore.size, 'cv-latones': pSales.cvClientsLatones.size, 'cv-balanced': pSales.cvClientsBalanced.size, 'cv-nabs': pSales.cvClientsNabs.size, 'cv-aguas': pSales.cvClientsAguas.size, 'cv-ungtop': pSales.cvClientsUngTop.size, 'cv-eficiencia': pSales.cvClientsEficiencia.size
