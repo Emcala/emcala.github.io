@@ -18,10 +18,10 @@
   .top h1{font-size:17px;font-weight:800;margin-right:auto;color:#fff;letter-spacing:-.02em}
   .top label{font-size:12px;font-weight:700;color:rgba(255,255,255,.8)}
   select{font-family:inherit;font-weight:600;font-size:12px;padding:5px 8px;border-radius:6px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.95);color:var(--txt);outline:none;cursor:pointer}
-  button{font-family:inherit;font-weight:800;font-size:11px;text-transform:uppercase;padding:7px 12px;border-radius:8px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.06);color:#fff;cursor:pointer}
-  button:hover{background:rgba(255,255,255,.16)}
-  button:disabled{opacity:.5;cursor:not-allowed}
-  button.pri{background:#fff;color:#1B5FA8;border-color:#fff}
+  .top > button{font-family:inherit;font-weight:800;font-size:11px;text-transform:uppercase;padding:7px 12px;border-radius:8px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.06);color:#fff;cursor:pointer}
+  .top > button:hover{background:rgba(255,255,255,.16)}
+  .top > button:disabled{opacity:.5;cursor:not-allowed}
+  .top > button.pri{background:#fff;color:#1B5FA8;border-color:#fff}
   #status{color:rgba(255,255,255,.75);font-size:12px;margin:0 0 10px 4px}
   /* La tabla toma el ancho de su contenido (celdas compactas) y queda centrada */
   .table-wrap{width:max-content;max-width:100%;margin:0 auto;overflow:auto;background:#fff;border-radius:12px;border:1px solid #e2e8f0;box-shadow:0 12px 24px rgba(0,0,0,.3)}
@@ -64,7 +64,6 @@
   <h1>EMCALA · Incentivos</h1>
   <button class="pri" id="btnActualizar">Actualizar</button>
   <button id="btnFoto">📷 Copiar foto</button>
-  <button id="btnTexto">📝 Copiar texto</button>
   <div id="userBadgeContainer"></div>
 </div>
 <div id="status"></div>
@@ -339,16 +338,6 @@ function textoAvance() {
   const mi = String(ahora.getMinutes()).padStart(2, '0');
   return `AVANCE MUL/ST PG ${dd}/${mm} ${hh}:${mi}hs`;
 }
-
-$('btnTexto').onclick = async () => {
-  const t = textoAvance();
-  try {
-    await navigator.clipboard.writeText(t);
-    setStatus('Texto copiado: ' + t);
-  } catch (e) {
-    setStatus('No pude copiar el texto automáticamente. Texto: ' + t);
-  }
-};
 
 // Aviso de foto copiada con botón para copiar el texto (igual al del Planificador)
 function showCopyToast(textStr) {
