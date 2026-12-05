@@ -63,7 +63,6 @@
 </div>
 <div id="status">Cargando…</div>
 <div class="wrap"><div id="contenido" class="empty">Sincronizando datos del Planificador…</div></div>
-<div class="note">La venta sale del Planificador (la misma carga del CSV de CHESS). Día = fecha de planificación. AVANCE = clientes únicos con venta de la marca en el mes hasta el día elegido. % = AVANCE ÷ cartera. NUEVOS = clientes que compraron Michelob o Stella Pure Gold el día elegido y no habían comprado ninguna de las dos antes en el mes. ACUMULADO = volumen del mes hasta el día elegido. VENTA DIARIA = volumen del día elegido. BALANCED = Michelob + Stella Pure Gold + cervezas 0.0.</div>
 
 <script>
 // ===== Fuentes (mismas que la app Cobertura CVZA) =====
@@ -341,10 +340,7 @@ function render() {
   cont.querySelectorAll('tr.sdv-row').forEach(tr => {
     tr.onclick = () => cont.querySelectorAll('tr.prom-row.' + tr.dataset.g).forEach(r => r.classList.toggle('open'));
   });
-  const sinMesa = [...calc.keys()].filter(k => !usados.has(k)).length;
-  setStatus(`Corte ${D.split('-').reverse().join('/')} · venta del Planificador` +
-    (MESAS ? '' : ' · sin mesas') + (CARTERA ? '' : ' · sin cartera') +
-    (MESAS && sinMesa ? ` · ${sinMesa} promotores fuera de estas mesas` : ''));
+  setStatus('');
 }
 
 // ===== Copiar foto y texto del avance =====
