@@ -40,11 +40,11 @@
   }
   if (!Object.keys(añosLeidos).length) return;
 
-  // 2) Qué se reemplaza: años completos o solo algunos meses
+  // 2) Qué se reemplaza: solo los meses que cambiaron (detección automática)
   let plan;
   if (puedeGuardar) {
-    plan = await elegirAlcanceCarga(añosLeidos);
-    if (!plan) return; // canceló
+    plan = await planAutomaticoCarga(añosLeidos);
+    if (!plan || !plan.length) return; // canceló o no hay cambios
   } else {
     plan = Object.keys(añosLeidos).map(yr => ({ yr, meses: null, rows: añosLeidos[yr] }));
   }
@@ -69,91 +69,43 @@
   await persistirCarga(plan);
 });
 
-// ── Ventana: elegir qué reemplazar (años completos / meses) ───
-// Devuelve [{ yr, meses: null | ['Noviembre', ...], rows }] o null si cancela.
-function elegirAlcanceCarga(añosLeidos) {
-  return new Promise(resolve => {
-    // Meses encontrados en los archivos, en orden cronológico
-    const items = [];
-    Object.keys(añosLeidos).sort().forEach(yr => {
-      const c = {};
-      añosLeidos[yr].forEach(r => { if (r.mes) c[r.mes] = (c[r.mes] || 0) + 1; });
-      MESES.forEach(m => { if (c[m]) items.push({ yr, mes: m, n: c[m] }); });
-    });
-    const fmt = n => n.toLocaleString('es-AR');
-    const años = Object.keys(añosLeidos).sort();
+// ── Detección automática: qué meses del archivo cambiaron ─────
+// Compara cada mes del archivo (filas, HL, bultos) con lo guardado en Supabase y
+// arma el plan solo con los meses nuevos o distintos. Pide confirmación con el resumen.
+// Devuelve [{ yr, meses: null | ['Noviembre', ...], rows }], [] si no hay cambios, o null si cancela.
+async function planAutomaticoCarga(añosLeidos) {
+  const años = Object.keys(añosLeidos).sort();
+  const fmt = n => n.toLocaleString('es-AR');
+  mostrarCarga('Revisando la base', 'Comparando los meses del archivo con lo guardado…', 50);
+  let huellas;
+  try { huellas = await leerHuellasMeses(); } finally { ocultarCarga(); }
 
-    const ov = document.createElement('div');
-    ov.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:rgba(11,37,89,.78);backdrop-filter:blur(4px);font-family:inherit;padding:16px;';
-    ov.innerHTML =
-      '<div style="width:min(520px,100%);max-height:90vh;overflow:auto;background:rgba(15,23,42,.97);border:1px solid rgba(255,255,255,.18);border-radius:16px;padding:22px 24px;color:#fff;box-shadow:0 20px 50px rgba(0,0,0,.5);">' +
-      '<div style="font-size:19px;font-weight:800;margin-bottom:4px;">¿Qué querés actualizar?</div>' +
-      '<div style="font-size:13px;opacity:.75;margin-bottom:14px;">Archivos leídos: ' + años.map(y => y + ' (' + fmt(añosLeidos[y].length) + ' filas)').join(' · ') + '</div>' +
-      '<label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:10px;cursor:pointer;"><input type="radio" name="alc-modo" value="meses" checked style="margin-top:3px;">' +
-      '<span><b>Solo algunos meses</b><br><span style="font-size:12px;opacity:.7;">Reemplaza los meses marcados; el resto queda como está. Los demás usuarios descargan solo esos meses.</span></span></label>' +
-      '<div id="alc-meses" style="margin:0 0 12px 24px;">' +
-      '<div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap;">' +
-      '<button type="button" data-ult="1" class="alc-rap">Último mes</button>' +
-      '<button type="button" data-ult="2" class="alc-rap">Últimos 2 meses</button>' +
-      '<button type="button" data-ult="0" class="alc-rap">Ninguno</button></div>' +
-      '<div id="alc-lista" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px 10px;font-size:13px;"></div></div>' +
-      '<label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:16px;cursor:pointer;"><input type="radio" name="alc-modo" value="anio" style="margin-top:3px;">' +
-      '<span><b>Años completos (' + años.join(' y ') + ')</b><br><span style="font-size:12px;opacity:.7;">Borra y vuelve a subir cada año entero. Más lento; todos re-descargan el año.</span></span></label>' +
-      '<div id="alc-resumen" style="font-size:12px;opacity:.85;margin-bottom:14px;min-height:16px;"></div>' +
-      '<div style="display:flex;justify-content:flex-end;gap:8px;">' +
-      '<button type="button" id="alc-cancelar" style="padding:8px 14px;border-radius:8px;border:1px solid rgba(255,255,255,.3);background:transparent;color:#fff;cursor:pointer;">Cancelar</button>' +
-      '<button type="button" id="alc-ok" style="padding:8px 16px;border-radius:8px;border:0;background:#4ade80;color:#0b2559;font-weight:800;cursor:pointer;">Guardar</button></div></div>';
-    document.body.appendChild(ov);
-    ov.querySelectorAll('.alc-rap').forEach(b => {
-      b.style.cssText = 'padding:4px 10px;border-radius:6px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08);color:#fff;font-size:12px;cursor:pointer;';
-    });
+  // Sin la tabla de meses (falta el SQL): se reemplazan los años completos, como antes
+  if (!huellas) {
+    const ok = confirm('Se van a reemplazar completos: ' + años.map(y => y + ' (' + fmt(añosLeidos[y].length) + ' filas)').join(', ') +
+      '.\n\n(Para que se actualicen solo los meses que cambian, falta ejecutar supabase_carga_por_mes.sql en Supabase.)\n\n¿Continuar?');
+    return ok ? años.map(yr => ({ yr, meses: null, rows: añosLeidos[yr] })) : null;
+  }
 
-    const lista = ov.querySelector('#alc-lista');
-    items.forEach((it, i) => {
-      const l = document.createElement('label');
-      l.style.cssText = 'display:flex;gap:6px;align-items:center;cursor:pointer;';
-      l.innerHTML = '<input type="checkbox" data-i="' + i + '"><span>' + it.mes + ' ' + it.yr +
-        ' <span style="opacity:.6;">(' + fmt(it.n) + ')</span></span>';
-      lista.appendChild(l);
-    });
-    const checks = [...lista.querySelectorAll('input')];
-    const marcarUltimos = k => checks.forEach((c, i) => { c.checked = i >= checks.length - k; });
-    marcarUltimos(Math.min(2, checks.length));  // por defecto: los 2 últimos meses
-
-    const modo = () => ov.querySelector('input[name="alc-modo"]:checked').value;
-    const resumen = () => {
-      const r = ov.querySelector('#alc-resumen');
-      ov.querySelector('#alc-meses').style.opacity = modo() === 'meses' ? '1' : '.4';
-      if (modo() === 'anio') { r.textContent = 'Se reemplazan completos: ' + años.join(', ') + '.'; return; }
-      const sel = checks.filter(c => c.checked).map(c => items[+c.dataset.i]);
-      r.textContent = sel.length
-        ? 'Se reemplazan: ' + sel.map(s => s.mes + ' ' + s.yr).join(', ') + ' (' + fmt(sel.reduce((a, s) => a + s.n, 0)) + ' filas).'
-        : 'Marcá al menos un mes.';
-    };
-    ov.querySelectorAll('.alc-rap').forEach(b => b.onclick = () => {
-      ov.querySelector('input[value="meses"]').checked = true;
-      marcarUltimos(+b.dataset.ult); resumen();
-    });
-    checks.forEach(c => c.onchange = () => { ov.querySelector('input[value="meses"]').checked = true; resumen(); });
-    ov.querySelectorAll('input[name="alc-modo"]').forEach(r => r.onchange = resumen);
-    resumen();
-
-    const cerrar = v => { ov.remove(); resolve(v); };
-    ov.querySelector('#alc-cancelar').onclick = () => cerrar(null);
-    ov.querySelector('#alc-ok').onclick = () => {
-      if (modo() === 'anio') {
-        return cerrar(años.map(yr => ({ yr, meses: null, rows: añosLeidos[yr] })));
-      }
-      const sel = checks.filter(c => c.checked).map(c => items[+c.dataset.i]);
-      if (!sel.length) { alert('Marcá al menos un mes.'); return; }
-      const porAnio = {};
-      sel.forEach(s => (porAnio[s.yr] = porAnio[s.yr] || []).push(s.mes));
-      cerrar(Object.keys(porAnio).sort().map(yr => {
-        const set = new Set(porAnio[yr]);
-        return { yr, meses: porAnio[yr], rows: añosLeidos[yr].filter(r => set.has(r.mes)) };
-      }));
-    };
+  const plan = [], detalle = [];
+  años.forEach(yr => {
+    const resumen = resumenPorMes(añosLeidos[yr]);
+    const guardado = huellas[yr] || {};
+    const cambiados = MESES.filter(m => resumen[m] && !mismaHuella(resumen[m], guardado[m]));
+    if (!cambiados.length) return;
+    const set = new Set(cambiados);
+    plan.push({ yr, meses: cambiados, rows: añosLeidos[yr].filter(r => set.has(r.mes)) });
+    cambiados.forEach(m => detalle.push('• ' + m + ' ' + yr + ': ' + fmt(resumen[m].n) + ' filas' +
+      (guardado[m] ? ' (antes ' + fmt(guardado[m].n) + ')' : ' (nuevo)')));
   });
+
+  if (!plan.length) {
+    alert('No hay cambios: todos los meses del archivo ya están guardados igual en Supabase.');
+    return [];
+  }
+  const ok = confirm('Se van a actualizar solo estos meses:\n\n' + detalle.join('\n') +
+    '\n\nEl resto queda como está. ¿Continuar?');
+  return ok ? plan : null;
 }
 
 // ── Barra de progreso de la carga a Supabase ─────────────────

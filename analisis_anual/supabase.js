@@ -793,7 +793,7 @@ async function guardarAnioEnSupabase(yr, rows, onProgress) {
 
     // 4) Fechas de actualización del año y de cada mes (si falla, los datos igual quedaron guardados)
     try {
-      const reg = await registrarCarga(yr, contarPorMes(rows), true, inserted);
+      const reg = await registrarCarga(yr, resumenPorMes(rows), true, inserted);
       // Guardar de inmediato en el IndexedDB local del auditor que subió el archivo
       await actualizarCacheAuditor(yr, rows, reg.actualizado_en);
     } catch (eM) {
@@ -815,17 +815,40 @@ function nombreUsuarioActual() {
     : '';
 }
 
-function contarPorMes(rows) {
+// Huella de cada mes: cantidad de filas, HL y bultos. Si coincide con la guardada, el mes no cambió.
+function resumenPorMes(rows) {
   const c = {};
-  rows.forEach(r => { if (r.mes) c[r.mes] = (c[r.mes] || 0) + 1; });
+  rows.forEach(r => {
+    if (!r.mes) return;
+    const m = c[r.mes] || (c[r.mes] = { n: 0, hl: 0, bul: 0 });
+    m.n++; m.hl += Number(r.hl) || 0; m.bul += Number(r.bul) || 0;
+  });
+  Object.keys(c).forEach(k => { c[k].hl = Math.round(c[k].hl * 1e4) / 1e4; c[k].bul = Math.round(c[k].bul * 1e4) / 1e4; });
   return c;
 }
 
-async function registrarCarga(yr, conteoMeses, anioCompleto, filasAnio) {
-  const meses = Object.keys(conteoMeses);
+// Huellas guardadas en Supabase: { 'yyyy': { 'Enero': { n, hl, bul } } } o null si falta el SQL
+async function leerHuellasMeses() {
+  try {
+    const filas = await sbGetConReintentos('analisis_anual_meta_mes?select=yr,mes,filas,hl,bul', 1);
+    const out = {};
+    (Array.isArray(filas) ? filas : []).forEach(f => {
+      (out[String(f.yr)] = out[String(f.yr)] || {})[f.mes] = { n: Number(f.filas) || 0, hl: Number(f.hl) || 0, bul: Number(f.bul) || 0 };
+    });
+    return out;
+  } catch (e) { return null; }
+}
+
+function mismaHuella(a, b) {
+  return !!a && !!b && a.n === b.n && Math.abs(a.hl - b.hl) < 0.01 && Math.abs(a.bul - b.bul) < 0.01;
+}
+
+async function registrarCarga(yr, resumen, anioCompleto, filasAnio) {
+  const meses = Object.keys(resumen);
   try {
     const res = await sbRpc('analisis_anual_registrar_meses', {
-      p_yr: String(yr), p_meses: meses, p_filas: meses.map(m => conteoMeses[m]),
+      p_yr: String(yr), p_meses: meses, p_filas: meses.map(m => resumen[m].n),
+      p_hl: meses.map(m => resumen[m].hl), p_bul: meses.map(m => resumen[m].bul),
       p_por: nombreUsuarioActual(), p_anio_completo: !!anioCompleto
     });
     return { actualizado_en: res && res.actualizado_en, porMes: true };
@@ -926,7 +949,7 @@ async function guardarMesesEnSupabase(yr, meses, rowsMeses, filasAnioPantalla, o
     catch (eN) { warnings.push('No se pudieron actualizar los nombres (clientes/vendedores/supervisores nuevos quedarán sin nombre): ' + eN.message); }
 
     try {
-      const reg = await registrarCarga(yr, contarPorMes(rowsMeses), false);
+      const reg = await registrarCarga(yr, resumenPorMes(rowsMeses), false);
       await actualizarCacheAuditor(yr, filasAnioPantalla, reg.actualizado_en);
     } catch (eM) {
       warnings.push('Los datos se guardaron, pero no se pudo registrar la fecha de actualización: ' + eM.message);

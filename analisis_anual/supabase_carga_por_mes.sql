@@ -1,7 +1,8 @@
 -- ═══════════════════════════════════════════════════════════════
 -- Análisis Anual — carga por mes
 -- Ejecutar UNA vez en Supabase → SQL Editor (proyecto Portal Surcala).
--- No borra ni modifica ventas: agrega una tabla de fechas por mes y 4 funciones.
+-- No borra ni modifica ventas: agrega una tabla con la fecha y la huella
+-- (filas, HL, bultos) de cada mes, y 4 funciones.
 -- ═══════════════════════════════════════════════════════════════
 
 -- Fecha de actualización por año y mes: permite subir y descargar solo los meses que cambian
@@ -10,6 +11,8 @@ create table if not exists public.analisis_anual_meta_mes (
   mes text not null,
   actualizado_en timestamptz not null,
   filas bigint,
+  hl numeric,
+  bul numeric,
   actualizado_por text,
   primary key (yr, mes)
 );
@@ -19,10 +22,10 @@ drop policy if exists aamm_select_auth on public.analisis_anual_meta_mes;
 create policy aamm_select_auth on public.analisis_anual_meta_mes for select to authenticated using (true);
 -- La escritura se hace solo con la función analisis_anual_registrar_meses (verifica auditor)
 
--- Semilla: los meses ya cargados toman la fecha de su año,
+-- Semilla: los meses ya cargados toman la fecha de su año y su huella (filas, HL, bultos),
 -- así la caché que ya tienen los navegadores sigue sirviendo.
-insert into public.analisis_anual_meta_mes (yr, mes, actualizado_en, filas, actualizado_por)
-select v.yr::text, v.mes, m.actualizado_en, count(*), m.actualizado_por
+insert into public.analisis_anual_meta_mes (yr, mes, actualizado_en, filas, hl, bul, actualizado_por)
+select v.yr::text, v.mes, m.actualizado_en, count(*), coalesce(sum(v.hl), 0), coalesce(sum(v.bul), 0), m.actualizado_por
 from public.analisis_anual_ventas v
 join public.analisis_anual_meta m on m.yr = v.yr::text
 group by v.yr, v.mes, m.actualizado_en, m.actualizado_por
@@ -71,7 +74,7 @@ $$;
 -- Registra la subida: fecha de los meses subidos y del año (con el total real de filas).
 -- p_anio_completo = true borra antes las fechas de todos los meses del año.
 -- Devuelve la fecha usada, para que el navegador del auditor guarde su caché con el mismo valor.
-create or replace function public.analisis_anual_registrar_meses(p_yr text, p_meses text[], p_filas bigint[], p_por text, p_anio_completo boolean default false)
+create or replace function public.analisis_anual_registrar_meses(p_yr text, p_meses text[], p_filas bigint[], p_hl numeric[], p_bul numeric[], p_por text, p_anio_completo boolean default false)
 returns json
 language plpgsql
 security definer
@@ -90,10 +93,11 @@ begin
     delete from public.analisis_anual_meta_mes where yr = p_yr;
   end if;
   for i in 1 .. coalesce(array_length(p_meses, 1), 0) loop
-    insert into public.analisis_anual_meta_mes (yr, mes, actualizado_en, filas, actualizado_por)
-    values (p_yr, p_meses[i], ahora, p_filas[i], p_por)
+    insert into public.analisis_anual_meta_mes (yr, mes, actualizado_en, filas, hl, bul, actualizado_por)
+    values (p_yr, p_meses[i], ahora, p_filas[i], p_hl[i], p_bul[i], p_por)
     on conflict (yr, mes) do update
-      set actualizado_en = excluded.actualizado_en, filas = excluded.filas, actualizado_por = excluded.actualizado_por;
+      set actualizado_en = excluded.actualizado_en, filas = excluded.filas, hl = excluded.hl,
+          bul = excluded.bul, actualizado_por = excluded.actualizado_por;
   end loop;
   delete from public.analisis_anual_meta_mes mm where mm.yr = p_yr and coalesce(mm.filas, 0) = 0;
   select count(*) into total from public.analisis_anual_ventas where yr = p_yr::smallint;
@@ -104,4 +108,4 @@ begin
   return json_build_object('actualizado_en', ahora, 'filas', total);
 end $$;
 
-revoke execute on function public.analisis_anual_registrar_meses(text, text[], bigint[], text, boolean) from anon;
+revoke execute on function public.analisis_anual_registrar_meses(text, text[], bigint[], numeric[], numeric[], text, boolean) from anon;
