@@ -265,13 +265,13 @@ async function idbObtenerAnio(yr) {
   } catch (e) { return null; }
 }
 
-async function idbGuardarAnio(yr, actualizado_en, rows) {
+async function idbGuardarAnio(yr, actualizado_en, rows, meses) {
   try {
     const db = await abrirDB();
     return new Promise((resolve) => {
       const tx = db.transaction(IDB_STORE, 'readwrite');
       const store = tx.objectStore(IDB_STORE);
-      store.put({ yr: String(yr), actualizado_en: actualizado_en || '', v: CACHE_VER, rows: rows });
+      store.put({ yr: String(yr), actualizado_en: actualizado_en || '', v: CACHE_VER, rows: rows, meses: meses || null });
       tx.oncomplete = () => resolve(true);
       tx.onerror = () => resolve(false);
     });
@@ -309,113 +309,182 @@ async function idbLimpiarNoListados(aniosActivos) {
   } catch (e) { return false; }
 }
 
+// ── Fechas de actualización por mes (tabla analisis_anual_meta_mes) ──
+// Devuelve { 'yyyy': { 'Enero': 'fecha', ... } } o null si la tabla todavía no existe
+// (antes de correr supabase_carga_por_mes.sql): en ese caso se trabaja por año completo.
+async function leerMetaMeses() {
+  try {
+    const filas = await sbGetConReintentos('analisis_anual_meta_mes?select=yr,mes,actualizado_en', 1);
+    const out = {};
+    (Array.isArray(filas) ? filas : []).forEach(f => {
+      const y = String(f.yr);
+      if (!out[y]) out[y] = {};
+      out[y][f.mes] = f.actualizado_en;
+    });
+    return out;
+  } catch (e) { return null; }
+}
+
+// Meses guardados en una caché: los registros viejos (sin mapa de meses) toman la fecha del año
+function mesesDeCache(cached) {
+  if (cached.meses && typeof cached.meses === 'object') return cached.meses;
+  const m = {};
+  (cached.rows || []).forEach(r => { if (r.mes && !m[r.mes]) m[r.mes] = cached.actualizado_en; });
+  return m;
+}
+
+// Descarga en paralelo un rango de ids, usando la función de lectura indicada
+async function descargarRango(minId, maxId, leerFn, nombres, prodNombres, onPct) {
+  const paso = Math.max(1, Math.ceil((maxId - minId + 1) / LECTURA_SUBRANGOS));
+  const rangos = [];
+  for (let lo = minId; lo <= maxId; lo += paso) rangos.push({ lo: lo, hi: Math.min(lo + paso - 1, maxId) });
+  const resultados = new Array(rangos.length);
+  let siguiente = 0, hechos = 0;
+  const worker = async () => {
+    while (true) {
+      const i = siguiente++;
+      if (i >= rangos.length) return;
+      const filas = await leerFn(rangos[i]);
+      resultados[i] = filas.map(r => dbRowToCSV(r, nombres, prodNombres));
+      hechos++;
+      if (onPct) onPct(hechos / rangos.length);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(LECTURA_PARALELO, rangos.length) }, worker));
+  const out = [];
+  for (const r of resultados) for (let k = 0; k < r.length; k++) out.push(r[k]);
+  return out;
+}
+
+// Sub-rango de ids, solo de algunos meses de un año
+async function leerSubrangoMeses(rango, yr, meses) {
+  const filas = [];
+  let cursor = rango.lo - 1;
+  while (cursor < rango.hi) {
+    const hasta = Math.min(cursor + LECTURA_LOTE, rango.hi);
+    const lote = await sbRpc('analisis_anual_leer_compacto_mes', { p_yr: Number(yr), p_meses: meses, p_desde: cursor + 1, p_hasta: hasta });
+    if (Array.isArray(lote)) {
+      for (const arr of lote) {
+        const o = {};
+        for (let i = 0; i < COLS_COMPACTAS.length; i++) o[COLS_COMPACTAS[i]] = arr[i];
+        filas.push(o);
+      }
+    }
+    cursor = hasta;
+  }
+  return filas;
+}
+
 async function loadDatosDesdeSupabase(forzarSinCache) {
   try {
     const token = await getToken();
     if (!token) return { ok: false, error: 'No hay sesión activa (sin token)' };
 
-    // 1) Leer metadatos: < 1 KB de transferencia.
+    // 1) Metadatos por año y por mes: pocos KB de transferencia.
     const meta = await sbGetConReintentos(`${TABLE_META}?select=yr,actualizado_en`);
     const aniosMeta = (Array.isArray(meta) ? meta : []).filter(m => /^\d{4}$/.test(String(m.yr)));
     if (!aniosMeta.length) {
       await idbLimpiarNoListados(new Set());
       return { ok: true, rows: 0, empty: true };
     }
+    await idbLimpiarNoListados(new Set(aniosMeta.map(m => String(m.yr))));
+    const metaMeses = await leerMetaMeses();
 
-    const setAniosMeta = new Set(aniosMeta.map(m => String(m.yr)));
-    await idbLimpiarNoListados(setAniosMeta);
-
-    // 2) Revisar qué años ya tenemos válidos en la caché IndexedDB
+    // 2) Por año: caché completa, caché + meses que cambiaron, o año completo
     const filasPorAnio = {};
-    const aniosFaltantes = [];
-
+    const aniosCompletos = [];   // se descargan enteros
+    const parciales = [];        // { yr, meses: [...], base: filas que se conservan, mesesMeta }
     for (const m of aniosMeta) {
       const yStr = String(m.yr);
-      if (!forzarSinCache) {
-        const cached = await idbObtenerAnio(yStr);
-        if (cached && cached.v === CACHE_VER && cached.actualizado_en === m.actualizado_en && Array.isArray(cached.rows) && cached.rows.length > 0) {
-          filasPorAnio[yStr] = cached.rows;
+      const cached = forzarSinCache ? null : await idbObtenerAnio(yStr);
+      const cacheOk = cached && cached.v === CACHE_VER && Array.isArray(cached.rows) && cached.rows.length > 0;
+      if (cacheOk && cached.actualizado_en === m.actualizado_en) {
+        filasPorAnio[yStr] = cached.rows;
+        continue;
+      }
+      const mesesMeta = metaMeses && metaMeses[yStr];
+      if (cacheOk && mesesMeta && Object.keys(mesesMeta).length) {
+        const mesesCache = mesesDeCache(cached);
+        const cambiados = Object.keys(mesesMeta).filter(mes => mesesCache[mes] !== mesesMeta[mes]);
+        const vigentes = new Set(Object.keys(mesesMeta).filter(mes => !cambiados.includes(mes)));
+        if (vigentes.size > 0) {
+          parciales.push({
+            yr: yStr, meses: cambiados, mesesMeta, actualizado_en: m.actualizado_en,
+            base: cached.rows.filter(r => vigentes.has(r.mes))
+          });
           continue;
         }
       }
-      aniosFaltantes.push(yStr);
+      aniosCompletos.push(yStr);
     }
 
-    // 3) Si todo estaba en caché local: 0 MB de Egress consumidos.
-    if (aniosFaltantes.length === 0) {
+    // 3) Todo en caché: 0 KB de egress de ventas
+    if (!aniosCompletos.length && parciales.every(p => !p.meses.length)) {
+      for (const p of parciales) {
+        filasPorAnio[p.yr] = p.base;
+        await idbGuardarAnio(p.yr, p.actualizado_en, p.base, p.mesesMeta);
+      }
       mostrarCarga('Cargando datos', 'Recuperando ventas desde almacenamiento local…', 100);
-      const rows = [];
-      aniosMeta.forEach(m => {
-        const arr = filasPorAnio[String(m.yr)] || [];
-        for (let i = 0; i < arr.length; i++) rows.push(arr[i]);
-      });
-      const years = new Set(rows.map(r => r.yr));
-      DATA = DATA.filter(r => !years.has(r.yr)).concat(rows);
-      console.log(`[Análisis Anual] ${rows.length} filas cargadas desde IndexedDB (0 KB de egress de ventas).`);
-      return { ok: true, rows: rows.length, desdeCache: true };
-    }
-
-    // 4) Si hay años nuevos o desactualizados, se descargan solo esos años
-    const filtroYr = `&yr=in.(${aniosFaltantes.join(',')})`;
-    const primero = await sbGetConReintentos(`${TABLE_VENTAS}?select=id&order=id.asc&limit=1${filtroYr}`);
-    if (!Array.isArray(primero) || !primero.length) {
-      // No hay filas nuevas para los años faltantes
-      const rows = [];
-      Object.keys(filasPorAnio).forEach(y => rows.push(...filasPorAnio[y]));
-      const years = new Set(rows.map(r => r.yr));
-      DATA = DATA.filter(r => !years.has(r.yr)).concat(rows);
-      return { ok: true, rows: rows.length };
-    }
-
-    const ultimo = await sbGetConReintentos(`${TABLE_VENTAS}?select=id&order=id.desc&limit=1${filtroYr}`);
-    const minId = Number(primero[0].id);
-    const maxId = Number(ultimo[0].id);
-
-    const paso = Math.ceil((maxId - minId + 1) / LECTURA_SUBRANGOS);
-    const rangos = [];
-    for (let lo = minId; lo <= maxId; lo += paso) {
-      rangos.push({ lo: lo, hi: Math.min(lo + paso - 1, maxId) });
+      return armarDATA(aniosMeta, filasPorAnio, true);
     }
 
     const [nombres, prodNombres] = await Promise.all([cargarNombres(), cargarProductos()]);
+
+    // Avance: cada tramo pesa según la cantidad de filas estimadas
+    const tramos = aniosCompletos.length + parciales.filter(p => p.meses.length).length;
+    let tramoActual = 0;
+    const avance = f => mostrarProgresoLectura(Math.round((tramoActual + f) / Math.max(tramos, 1) * 100));
     mostrarProgresoLectura(0);
-    const resultados = new Array(rangos.length);
-    let siguiente = 0, hechos = 0;
-    const worker = async () => {
-      while (true) {
-        const i = siguiente++;
-        if (i >= rangos.length) return;
-        const filas = await leerSubrango(rangos[i], aniosFaltantes);
-        resultados[i] = filas.map(r => dbRowToCSV(r, nombres, prodNombres));
-        hechos++;
-        mostrarProgresoLectura(Math.round(hechos / rangos.length * 100));
+
+    // 4a) Años completos (sin caché o sin fechas por mes)
+    for (const yStr of aniosCompletos) {
+      const filtroYr = `&yr=eq.${yStr}`;
+      const primero = await sbGetConReintentos(`${TABLE_VENTAS}?select=id&order=id.asc&limit=1${filtroYr}`);
+      let filas = [];
+      if (Array.isArray(primero) && primero.length) {
+        const ultimo = await sbGetConReintentos(`${TABLE_VENTAS}?select=id&order=id.desc&limit=1${filtroYr}`);
+        filas = await descargarRango(Number(primero[0].id), Number(ultimo[0].id),
+          r => leerSubrango(r, [yStr]), nombres, prodNombres, avance);
       }
-    };
-    await Promise.all(Array.from({ length: Math.min(LECTURA_PARALELO, rangos.length) }, worker));
-
-    const rowsNuevas = [];
-    for (const r of resultados) for (let k = 0; k < r.length; k++) rowsNuevas.push(r[k]);
-
-    // Guardar en IndexedDB los años recién descargados
-    for (const yStr of aniosFaltantes) {
-      const filasDeEsteAnio = rowsNuevas.filter(r => String(r.yr) === yStr);
+      tramoActual++;
       const metaAnio = aniosMeta.find(m => String(m.yr) === yStr);
-      await idbGuardarAnio(yStr, metaAnio ? metaAnio.actualizado_en : '', filasDeEsteAnio);
-      filasPorAnio[yStr] = filasDeEsteAnio;
+      await idbGuardarAnio(yStr, metaAnio ? metaAnio.actualizado_en : '', filas, metaMeses && metaMeses[yStr]);
+      filasPorAnio[yStr] = filas;
     }
 
-    const rowsTotales = [];
-    aniosMeta.forEach(m => {
-      const arr = filasPorAnio[String(m.yr)] || [];
-      for (let i = 0; i < arr.length; i++) rowsTotales.push(arr[i]);
-    });
+    // 4b) Solo los meses que cambiaron
+    for (const p of parciales) {
+      let nuevas = [];
+      if (p.meses.length) {
+        const rango = await sbRpc('analisis_anual_rango_meses', { p_yr: Number(p.yr), p_meses: p.meses });
+        if (Array.isArray(rango) && rango.length === 2) {
+          nuevas = await descargarRango(Number(rango[0]), Number(rango[1]),
+            r => leerSubrangoMeses(r, p.yr, p.meses), nombres, prodNombres, avance);
+        }
+        tramoActual++;
+        console.log(`[Análisis Anual] ${p.yr}: se descargaron solo ${p.meses.join(', ')} (${nuevas.length} filas).`);
+      }
+      const filas = p.base.concat(nuevas);
+      await idbGuardarAnio(p.yr, p.actualizado_en, filas, p.mesesMeta);
+      filasPorAnio[p.yr] = filas;
+    }
 
-    const years = new Set(rowsTotales.map(r => r.yr));
-    DATA = DATA.filter(r => !years.has(r.yr)).concat(rowsTotales);
-    return { ok: true, rows: rowsTotales.length, desdeCache: false };
+    return armarDATA(aniosMeta, filasPorAnio, false);
   } catch (e) {
     return { ok: false, error: e.message };
   }
+}
+
+function armarDATA(aniosMeta, filasPorAnio, desdeCache) {
+  const rows = [];
+  aniosMeta.forEach(m => {
+    const arr = filasPorAnio[String(m.yr)] || [];
+    for (let i = 0; i < arr.length; i++) rows.push(arr[i]);
+  });
+  const years = new Set(rows.map(r => r.yr));
+  DATA = DATA.filter(r => !years.has(r.yr)).concat(rows);
+  if (desdeCache) console.log(`[Análisis Anual] ${rows.length} filas cargadas desde IndexedDB (0 KB de egress de ventas).`);
+  return { ok: true, rows: rows.length, desdeCache };
 }
 
 // Función global disponible en consola para forzar re-descarga completa
@@ -722,19 +791,11 @@ async function guardarAnioEnSupabase(yr, rows, onProgress) {
       warnings.push(w);
     }
 
-    // 4) Metadato de "última actualización" (si falla, los datos igual quedaron guardados)
-    const nombre = ((typeof EmcalaAuth !== 'undefined') && EmcalaAuth.getSession)
-      ? (EmcalaAuth.getSession().nombre || EmcalaAuth.getSession().usuario || '')
-      : '';
-    const fechaISO = new Date().toISOString();
+    // 4) Fechas de actualización del año y de cada mes (si falla, los datos igual quedaron guardados)
     try {
-      await sbFetch(TABLE_META, {
-        method: 'POST',
-        body: { yr: String(yr), actualizado_en: fechaISO, filas: inserted, actualizado_por: nombre },
-        prefer: 'resolution=merge-duplicates,return=minimal'
-      });
+      const reg = await registrarCarga(yr, contarPorMes(rows), true, inserted);
       // Guardar de inmediato en el IndexedDB local del auditor que subió el archivo
-      await idbGuardarAnio(String(yr), fechaISO, rows);
+      await actualizarCacheAuditor(yr, rows, reg.actualizado_en);
     } catch (eM) {
       warnings.push('Los datos se guardaron, pero no se pudo registrar la fecha de actualización: ' + eM.message);
     }
@@ -742,6 +803,142 @@ async function guardarAnioEnSupabase(yr, rows, onProgress) {
     return { ok: true, inserted, borradas: borrado.borradas, warning: warnings.join(' ') };
   } catch (e) {
     return { ok: false, estado: despuesDeBorrar ? 'anio_vacio' : 'sin_cambios', error: e.message };
+  }
+}
+
+// ── Registro de la subida (fechas por mes y por año) ──────────
+// Usa analisis_anual_registrar_meses (supabase_carga_por_mes.sql). Si todavía no existe,
+// guarda solo la fecha del año como antes. Devuelve la fecha registrada o null.
+function nombreUsuarioActual() {
+  return ((typeof EmcalaAuth !== 'undefined') && EmcalaAuth.getSession)
+    ? (EmcalaAuth.getSession().nombre || EmcalaAuth.getSession().usuario || '')
+    : '';
+}
+
+function contarPorMes(rows) {
+  const c = {};
+  rows.forEach(r => { if (r.mes) c[r.mes] = (c[r.mes] || 0) + 1; });
+  return c;
+}
+
+async function registrarCarga(yr, conteoMeses, anioCompleto, filasAnio) {
+  const meses = Object.keys(conteoMeses);
+  try {
+    const res = await sbRpc('analisis_anual_registrar_meses', {
+      p_yr: String(yr), p_meses: meses, p_filas: meses.map(m => conteoMeses[m]),
+      p_por: nombreUsuarioActual(), p_anio_completo: !!anioCompleto
+    });
+    return { actualizado_en: res && res.actualizado_en, porMes: true };
+  } catch (e) {
+    if (!rpcNoExiste(e)) throw e;
+    if (!anioCompleto) throw new Error('Falta ejecutar supabase_carga_por_mes.sql en Supabase para subir por mes.');
+    // Respaldo: solo la fecha del año (comportamiento anterior)
+    const fechaISO = new Date().toISOString();
+    await sbFetch(TABLE_META, {
+      method: 'POST',
+      body: { yr: String(yr), actualizado_en: fechaISO, filas: filasAnio, actualizado_por: nombreUsuarioActual() },
+      prefer: 'resolution=merge-duplicates,return=representation'
+    });
+    const m = await sbFetch(`${TABLE_META}?select=actualizado_en&yr=eq.${yr}`);
+    return { actualizado_en: Array.isArray(m) && m[0] ? m[0].actualizado_en : fechaISO, porMes: false };
+  }
+}
+
+// Caché del auditor después de subir: queda igual a lo que verán los demás, sin re-descargar
+async function actualizarCacheAuditor(yr, filasAnio, actualizado_en) {
+  if (!actualizado_en) return;
+  const metaMeses = await leerMetaMeses();
+  await idbGuardarAnio(String(yr), actualizado_en, filasAnio, metaMeses && metaMeses[String(yr)]);
+}
+
+// Inserta filas en lotes, en paralelo (mismo esquema que la carga anual)
+async function insertarFilas(payload, onAvance) {
+  const lotes = [];
+  for (let i = 0; i < payload.length; i += INSERT_LOTE) lotes.push(payload.slice(i, i + INSERT_LOTE));
+  let inserted = 0, siguiente = 0, fallo = null;
+  const worker = async () => {
+    while (!fallo) {
+      const i = siguiente++;
+      if (i >= lotes.length) return;
+      try {
+        await insertarLoteConReintentos(lotes[i], 0, n => { inserted += n; if (onAvance) onAvance(inserted); });
+      } catch (e) { fallo = fallo || e; return; }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(INSERT_PARALELO, lotes.length) }, worker));
+  return { inserted, fallo };
+}
+
+// ── Escritura: reemplaza solo algunos meses de un año ─────────
+// rowsMeses: filas del CSV de los meses elegidos. filasAnioPantalla: el año completo
+// ya combinado en pantalla (meses viejos + nuevos), para la caché del auditor.
+// Devuelve el mismo formato que guardarAnioEnSupabase.
+async function guardarMesesEnSupabase(yr, meses, rowsMeses, filasAnioPantalla, onProgress) {
+  let tocado = false;
+  try {
+    const token = await getToken();
+    if (!token) return { ok: false, estado: 'sin_cambios', error: 'No hay sesión activa (sin token). Volvé a iniciar sesión.' };
+    const yrNum = Number(yr);
+    if (!Number.isInteger(yrNum) || yrNum < 2000 || yrNum > 2100) return { ok: false, estado: 'sin_cambios', error: 'Año inválido: "' + yr + '".' };
+    if (!meses.length || !rowsMeses.length) return { ok: false, estado: 'sin_cambios', error: 'No hay filas para guardar en ' + yr + '.' };
+    if (rowsMeses.some(r => String(r.yr) !== String(yr) || !meses.includes(r.mes))) {
+      return { ok: false, estado: 'sin_cambios', error: 'Hay filas de otro mes o año mezcladas en la carga de ' + yr + '. No se guardó nada.' };
+    }
+
+    const porMes = {};
+    rowsMeses.forEach(r => { (porMes[r.mes] = porMes[r.mes] || []).push(r); });
+    const total = rowsMeses.length;
+    let hechas = 0;
+
+    for (const mes of meses) {
+      // 1) Quitar el mes anterior
+      let borradas = 0;
+      while (true) {
+        let n = 0, intentos = 0;
+        while (true) {
+          try {
+            n = Number(await sbRpc('analisis_anual_borrar_mes', { p_yr: yrNum, p_mes: mes, p_limite: BORRADO_RPC_LOTE }));
+            break;
+          } catch (e) {
+            if (rpcNoExiste(e)) throw new Error('Falta ejecutar supabase_carga_por_mes.sql en Supabase para subir por mes.');
+            intentos++;
+            if (!esTimeout(e) || intentos >= 3) throw e;
+            await new Promise(r => setTimeout(r, 1000 * intentos));
+          }
+        }
+        if (!n) break;
+        borradas += n;
+        tocado = true;
+        if (onProgress) onProgress({ yr, done: hechas, total, fase: 'borrando', mes, borradas });
+      }
+      tocado = true;
+
+      // 2) Insertar el mes nuevo
+      const { fallo } = await insertarFilas((porMes[mes] || []).map(rowToCSV), n => {
+        if (onProgress) onProgress({ yr, done: hechas + n, total, fase: 'insertando', mes });
+      });
+      if (fallo) throw fallo;
+      hechas += (porMes[mes] || []).length;
+    }
+
+    const warnings = [];
+    try { await upsertarNombres(rowsMeses); }
+    catch (eN) { warnings.push('No se pudieron actualizar los nombres (clientes/vendedores/supervisores nuevos quedarán sin nombre): ' + eN.message); }
+
+    try {
+      const reg = await registrarCarga(yr, contarPorMes(rowsMeses), false);
+      await actualizarCacheAuditor(yr, filasAnioPantalla, reg.actualizado_en);
+    } catch (eM) {
+      warnings.push('Los datos se guardaron, pero no se pudo registrar la fecha de actualización: ' + eM.message);
+    }
+    return { ok: true, inserted: total, warning: warnings.join(' ') };
+  } catch (e) {
+    if (tocado) {
+      // No se toca la fecha: quien ya tiene el mes en caché sigue viendo la versión anterior
+      // hasta que se vuelva a subir (y ahí la fecha nueva obliga a re-descargarlo).
+      return { ok: false, estado: 'incompleto', error: e.message + ' Algún mes de ' + yr + ' pudo quedar INCOMPLETO: volvé a subirlo.' };
+    }
+    return { ok: false, estado: 'sin_cambios', error: e.message + ' No se tocó nada de ' + yr + '.' };
   }
 }
 

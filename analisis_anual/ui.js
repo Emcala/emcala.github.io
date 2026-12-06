@@ -1,4 +1,4 @@
-﻿document.getElementById('folder-input').addEventListener('change', e => {
+﻿document.getElementById('folder-input').addEventListener('change', async e => {
   const files = [...e.target.files].filter(f => f.name.toLowerCase().endsWith('.csv'));
   if (!files.length) return;
 
@@ -6,59 +6,155 @@
   // en memoria local, pero avisa que no quedará persistido para los demás.
   const puedeGuardar = (typeof puedeEscribir === 'function') ? puedeEscribir() : true;
 
-  let loaded = 0;
-  const añosGuardados = {};
+  // 1) Leer todos los archivos (sin tocar la pantalla todavía)
+  const añosLeidos = {};
   const erroresCSV = [];
-  files.forEach(file => {
+  const leerArchivo = file => new Promise(resolve => {
     const rd = new FileReader();
-    rd.onload = async ev => {
+    rd.onload = ev => {
       try {
         const rows = parseCSV(decodificarCSV(ev.target.result));
         const diag = window._csvDiag || { total: 0, sinAnio: 0, ejemplo: '' };
         if (diag.sinAnio > 0) {
           erroresCSV.push(file.name + ': ' + diag.sinAnio.toLocaleString('es-AR') + ' de ' +
             diag.total.toLocaleString('es-AR') + ' filas sin año (la columna Fecha no se pudo leer; ejemplo: "' + diag.ejemplo + '")');
-        }
-        if (rows.length && diag.sinAnio === 0) {
-          // Agrupar filas por año (extraído del CSV o de la columna Fecha)
-          const porAnio = {};
+        } else {
           rows.forEach(r => {
             const y = r.yr || (r.fecha ? r.fecha.slice(0, 4) : '');
-            if (y) {
-              if (!porAnio[y]) porAnio[y] = [];
-              porAnio[y].push(r);
-            }
-          });
-          Object.keys(porAnio).forEach(y => {
-            añosGuardados[y] = (añosGuardados[y] || []).concat(porAnio[y]);
-            DATA = DATA.filter(r => r.yr !== y).concat(añosGuardados[y]);
+            if (y) (añosLeidos[y] = añosLeidos[y] || []).push(r);
           });
         }
       } catch (err) { console.error('Error en', file.name, err); }
-      loaded++;
-      if (loaded === files.length) {
-        renderAll();
-
-        if (erroresCSV.length) {
-          renderLU('err');
-          alert('⚠️ No se guardó nada en Supabase.\n\n' + erroresCSV.join('\n') +
-            '\n\nRevisá que la columna Fecha tenga formato dd/mm/aaaa o aaaa-mm-dd.');
-          return;
-        }
-
-        // Si es auditor, persistir cada año cargado en Supabase.
-        if (puedeGuardar && Object.keys(añosGuardados).length) {
-          await persistirAños(añosGuardados);
-        } else if (!puedeGuardar) {
-          renderLU('err');
-          console.warn('Solo el auditor puede persistir los datos en Supabase.');
-          alert('⚠️ Cargaste los CSV solo en tu pantalla.\n\nNo quedaron guardados en Supabase porque tu usuario no tiene rol "auditor".\nPedile al auditor que cargue la base para que quede visible para todos.');
-        }
-      }
+      resolve();
     };
+    rd.onerror = () => resolve();
     rd.readAsArrayBuffer(file);
   });
+  for (const f of files) await leerArchivo(f);
+
+  if (erroresCSV.length) {
+    renderLU('err');
+    alert('⚠️ No se guardó nada en Supabase.\n\n' + erroresCSV.join('\n') +
+      '\n\nRevisá que la columna Fecha tenga formato dd/mm/aaaa o aaaa-mm-dd.');
+    return;
+  }
+  if (!Object.keys(añosLeidos).length) return;
+
+  // 2) Qué se reemplaza: años completos o solo algunos meses
+  let plan;
+  if (puedeGuardar) {
+    plan = await elegirAlcanceCarga(añosLeidos);
+    if (!plan) return; // canceló
+  } else {
+    plan = Object.keys(añosLeidos).map(yr => ({ yr, meses: null, rows: añosLeidos[yr] }));
+  }
+
+  // 3) Aplicar en pantalla
+  plan.forEach(p => {
+    if (!p.meses) {
+      DATA = DATA.filter(r => r.yr !== p.yr).concat(p.rows);
+    } else {
+      const set = new Set(p.meses);
+      DATA = DATA.filter(r => !(r.yr === p.yr && set.has(r.mes))).concat(p.rows);
+    }
+  });
+  renderAll();
+
+  if (!puedeGuardar) {
+    renderLU('err');
+    console.warn('Solo el auditor puede persistir los datos en Supabase.');
+    alert('⚠️ Cargaste los CSV solo en tu pantalla.\n\nNo quedaron guardados en Supabase porque tu usuario no tiene rol "auditor".\nPedile al auditor que cargue la base para que quede visible para todos.');
+    return;
+  }
+  await persistirCarga(plan);
 });
+
+// ── Ventana: elegir qué reemplazar (años completos / meses) ───
+// Devuelve [{ yr, meses: null | ['Noviembre', ...], rows }] o null si cancela.
+function elegirAlcanceCarga(añosLeidos) {
+  return new Promise(resolve => {
+    // Meses encontrados en los archivos, en orden cronológico
+    const items = [];
+    Object.keys(añosLeidos).sort().forEach(yr => {
+      const c = {};
+      añosLeidos[yr].forEach(r => { if (r.mes) c[r.mes] = (c[r.mes] || 0) + 1; });
+      MESES.forEach(m => { if (c[m]) items.push({ yr, mes: m, n: c[m] }); });
+    });
+    const fmt = n => n.toLocaleString('es-AR');
+    const años = Object.keys(añosLeidos).sort();
+
+    const ov = document.createElement('div');
+    ov.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:rgba(11,37,89,.78);backdrop-filter:blur(4px);font-family:inherit;padding:16px;';
+    ov.innerHTML =
+      '<div style="width:min(520px,100%);max-height:90vh;overflow:auto;background:rgba(15,23,42,.97);border:1px solid rgba(255,255,255,.18);border-radius:16px;padding:22px 24px;color:#fff;box-shadow:0 20px 50px rgba(0,0,0,.5);">' +
+      '<div style="font-size:19px;font-weight:800;margin-bottom:4px;">¿Qué querés actualizar?</div>' +
+      '<div style="font-size:13px;opacity:.75;margin-bottom:14px;">Archivos leídos: ' + años.map(y => y + ' (' + fmt(añosLeidos[y].length) + ' filas)').join(' · ') + '</div>' +
+      '<label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:10px;cursor:pointer;"><input type="radio" name="alc-modo" value="meses" checked style="margin-top:3px;">' +
+      '<span><b>Solo algunos meses</b><br><span style="font-size:12px;opacity:.7;">Reemplaza los meses marcados; el resto queda como está. Los demás usuarios descargan solo esos meses.</span></span></label>' +
+      '<div id="alc-meses" style="margin:0 0 12px 24px;">' +
+      '<div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap;">' +
+      '<button type="button" data-ult="1" class="alc-rap">Último mes</button>' +
+      '<button type="button" data-ult="2" class="alc-rap">Últimos 2 meses</button>' +
+      '<button type="button" data-ult="0" class="alc-rap">Ninguno</button></div>' +
+      '<div id="alc-lista" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px 10px;font-size:13px;"></div></div>' +
+      '<label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:16px;cursor:pointer;"><input type="radio" name="alc-modo" value="anio" style="margin-top:3px;">' +
+      '<span><b>Años completos (' + años.join(' y ') + ')</b><br><span style="font-size:12px;opacity:.7;">Borra y vuelve a subir cada año entero. Más lento; todos re-descargan el año.</span></span></label>' +
+      '<div id="alc-resumen" style="font-size:12px;opacity:.85;margin-bottom:14px;min-height:16px;"></div>' +
+      '<div style="display:flex;justify-content:flex-end;gap:8px;">' +
+      '<button type="button" id="alc-cancelar" style="padding:8px 14px;border-radius:8px;border:1px solid rgba(255,255,255,.3);background:transparent;color:#fff;cursor:pointer;">Cancelar</button>' +
+      '<button type="button" id="alc-ok" style="padding:8px 16px;border-radius:8px;border:0;background:#4ade80;color:#0b2559;font-weight:800;cursor:pointer;">Guardar</button></div></div>';
+    document.body.appendChild(ov);
+    ov.querySelectorAll('.alc-rap').forEach(b => {
+      b.style.cssText = 'padding:4px 10px;border-radius:6px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08);color:#fff;font-size:12px;cursor:pointer;';
+    });
+
+    const lista = ov.querySelector('#alc-lista');
+    items.forEach((it, i) => {
+      const l = document.createElement('label');
+      l.style.cssText = 'display:flex;gap:6px;align-items:center;cursor:pointer;';
+      l.innerHTML = '<input type="checkbox" data-i="' + i + '"><span>' + it.mes + ' ' + it.yr +
+        ' <span style="opacity:.6;">(' + fmt(it.n) + ')</span></span>';
+      lista.appendChild(l);
+    });
+    const checks = [...lista.querySelectorAll('input')];
+    const marcarUltimos = k => checks.forEach((c, i) => { c.checked = i >= checks.length - k; });
+    marcarUltimos(Math.min(2, checks.length));  // por defecto: los 2 últimos meses
+
+    const modo = () => ov.querySelector('input[name="alc-modo"]:checked').value;
+    const resumen = () => {
+      const r = ov.querySelector('#alc-resumen');
+      ov.querySelector('#alc-meses').style.opacity = modo() === 'meses' ? '1' : '.4';
+      if (modo() === 'anio') { r.textContent = 'Se reemplazan completos: ' + años.join(', ') + '.'; return; }
+      const sel = checks.filter(c => c.checked).map(c => items[+c.dataset.i]);
+      r.textContent = sel.length
+        ? 'Se reemplazan: ' + sel.map(s => s.mes + ' ' + s.yr).join(', ') + ' (' + fmt(sel.reduce((a, s) => a + s.n, 0)) + ' filas).'
+        : 'Marcá al menos un mes.';
+    };
+    ov.querySelectorAll('.alc-rap').forEach(b => b.onclick = () => {
+      ov.querySelector('input[value="meses"]').checked = true;
+      marcarUltimos(+b.dataset.ult); resumen();
+    });
+    checks.forEach(c => c.onchange = () => { ov.querySelector('input[value="meses"]').checked = true; resumen(); });
+    ov.querySelectorAll('input[name="alc-modo"]').forEach(r => r.onchange = resumen);
+    resumen();
+
+    const cerrar = v => { ov.remove(); resolve(v); };
+    ov.querySelector('#alc-cancelar').onclick = () => cerrar(null);
+    ov.querySelector('#alc-ok').onclick = () => {
+      if (modo() === 'anio') {
+        return cerrar(años.map(yr => ({ yr, meses: null, rows: añosLeidos[yr] })));
+      }
+      const sel = checks.filter(c => c.checked).map(c => items[+c.dataset.i]);
+      if (!sel.length) { alert('Marcá al menos un mes.'); return; }
+      const porAnio = {};
+      sel.forEach(s => (porAnio[s.yr] = porAnio[s.yr] || []).push(s.mes));
+      cerrar(Object.keys(porAnio).sort().map(yr => {
+        const set = new Set(porAnio[yr]);
+        return { yr, meses: porAnio[yr], rows: añosLeidos[yr].filter(r => set.has(r.mes)) };
+      }));
+    };
+  });
+}
 
 // ── Barra de progreso de la carga a Supabase ─────────────────
 function showUploadProgress(text, pct) {
@@ -77,51 +173,50 @@ window.addEventListener('beforeunload', e => {
   if (window._subiendoASupabase) { e.preventDefault(); e.returnValue = ''; }
 });
 
-// Persiste los años recién cargados en Supabase y refresca el badge.
-async function persistirAños(añosGuardados) {
+// Persiste lo elegido (años completos o meses) en Supabase y refresca el badge.
+async function persistirCarga(plan) {
   renderLU('loading');
   let todoOk = true;
-  let errores = [];
-  let avisos = [];
+  const errores = [], avisos = [];
   let filasTotal = 0;
   let añoIncompleto = false;
 
-  const years = Object.keys(añosGuardados);
-  const grandTotal = years.reduce((acc, y) => acc + añosGuardados[y].length, 0);
+  const grandTotal = plan.reduce((acc, p) => acc + p.rows.length, 0);
   let doneBefore = 0;
   window._subiendoASupabase = true;
   showUploadProgress('Preparando carga…', 0);
 
   try {
-    for (let idx = 0; idx < years.length; idx++) {
-      const yr = years[idx];
-      const total = añosGuardados[yr].length;
-      const res = await guardarAnioEnSupabase(yr, añosGuardados[yr], p => {
-        // El borrado pesa como máximo el 20% del año; la subida, el 100%.
+    for (let idx = 0; idx < plan.length; idx++) {
+      const { yr, meses, rows } = plan[idx];
+      const total = rows.length;
+      const etiqueta = meses ? meses.join(', ') + ' ' + yr : yr;
+      const onProg = p => {
         const fraccion = p.fase === 'borrando'
-          ? (p.rangos ? (p.rango || 0) / p.rangos : Math.min((p.done || 0) / Math.max(total, 1), 1)) * 0.2
+          ? (meses ? (p.done || 0) / Math.max(total, 1)
+            : (p.rangos ? (p.rango || 0) / p.rangos : Math.min((p.done || 0) / Math.max(total, 1), 1)) * 0.2)
           : (p.done || 0) / Math.max(total, 1);
-        const overall = Math.min(99, (doneBefore + fraccion * total) / grandTotal * 100);
+        const overall = Math.min(99, (doneBefore + fraccion * total) / Math.max(grandTotal, 1) * 100);
         const detalle = p.fase === 'borrando'
-          ? 'Quitando la carga anterior de ' + yr +
-          (p.done ? ' · ' + p.done.toLocaleString('es-AR') + ' filas quitadas' : '') +
+          ? 'Quitando la carga anterior de ' + (p.mes ? p.mes + ' ' : '') + yr +
+          (p.borradas || (!meses && p.done) ? ' · ' + (p.borradas || p.done).toLocaleString('es-AR') + ' filas quitadas' : '') +
           (p.rangos ? ' · bloque ' + (p.rango || 0) + ' de ' + p.rangos : '')
-          : 'Guardando ' + yr + ' · ' + (p.done || 0).toLocaleString('es-AR') + ' / ' + total.toLocaleString('es-AR') + ' filas';
-        showUploadProgress(
-          `${detalle} (año ${idx + 1} de ${years.length}) · ${Math.round(overall)}% total`,
-          overall
-        );
-      });
+          : 'Guardando ' + (p.mes ? p.mes + ' ' : '') + yr + ' · ' + (p.done || 0).toLocaleString('es-AR') + ' / ' + total.toLocaleString('es-AR') + ' filas';
+        showUploadProgress(`${detalle} (${idx + 1} de ${plan.length}) · ${Math.round(overall)}% total`, overall);
+      };
+      const res = meses
+        ? await guardarMesesEnSupabase(yr, meses, rows, DATA.filter(r => r.yr === yr), onProg)
+        : await guardarAnioEnSupabase(yr, rows, onProg);
       doneBefore += total;
       if (!res.ok) {
         todoOk = false;
-        errores.push(`${yr}: ${res.error}`);
+        errores.push(`${etiqueta}: ${res.error}`);
         if (res.estado === 'anio_vacio' || res.estado === 'incompleto') añoIncompleto = true;
-        console.error('Error guardando', yr, 'en Supabase:', res.error);
+        console.error('Error guardando', etiqueta, 'en Supabase:', res.error);
       } else {
         filasTotal += res.inserted || 0;
-        if (res.warning) avisos.push(`${yr}: ${res.warning}`);
-        console.log(`${yr}: ${res.inserted} filas guardadas en Supabase.`);
+        if (res.warning) avisos.push(`${etiqueta}: ${res.warning}`);
+        console.log(`${etiqueta}: ${res.inserted} filas guardadas en Supabase.`);
       }
     }
   } finally {
@@ -131,17 +226,15 @@ async function persistirAños(añosGuardados) {
 
   if (todoOk) {
     renderLU('ok');
-    alert(`✅ Datos guardados en Supabase correctamente (${filasTotal} filas). Ya están disponibles para todos los usuarios.` +
+    alert(`✅ Datos guardados en Supabase correctamente (${filasTotal.toLocaleString('es-AR')} filas). Ya están disponibles para todos los usuarios.` +
       (avisos.length ? '\n\n⚠️ ' + avisos.join('\n') : ''));
   } else {
     renderLU('err');
     const nota = añoIncompleto
-      ? 'Un año quedó sin datos completos en Supabase y su fecha de actualización fue quitada. Volvé a subir el CSV de ese año.'
-      : 'La carga anterior del año sigue intacta. Podés volver a intentarlo.';
-    alert('⚠️ No se pudieron guardar los datos en Supabase:\n\n' +
-      errores.join('\n') +
-      '\n\n' + nota +
-      '\n\nLos años que fallaron quedan solo en tu pantalla.');
+      ? 'Lo que falló quedó incompleto en Supabase. Volvé a subir esos archivos.'
+      : 'La carga anterior sigue intacta. Podés volver a intentarlo.';
+    alert('⚠️ No se pudieron guardar los datos en Supabase:\n\n' + errores.join('\n') + '\n\n' + nota +
+      '\n\nLo que falló queda solo en tu pantalla.');
   }
 
   await refreshLastUpdate();
