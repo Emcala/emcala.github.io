@@ -455,7 +455,7 @@ function render() {
     VOL.map(v => `<th colspan="4" class="sep">${v.label}</th>`).join('') + '</tr>';
   html += '<tr>' +
     COB.map(b => '<th class="sep obj">OBJETIVO</th><th>CCC</th><th>AVANCE</th>' + (b.nuevos ? '<th>NUEVOS</th>' : '')).join('') +
-    VOL.map(() => '<th class="sep obj">OBJETIVO</th><th>ACUMULADO</th><th>% OBJ</th><th>VENTA DIARIA</th>').join('') + '</tr>';
+    VOL.map(() => '<th class="sep obj">OBJETIVO</th><th>ACUMULADO</th><th>AVANCE</th><th>VENTA DIARIA</th>').join('') + '</tr>';
   html += '</thead><tbody>';
 
   const todos = [];
