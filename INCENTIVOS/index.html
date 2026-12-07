@@ -15,7 +15,10 @@
   *{margin:0;padding:0;box-sizing:border-box}
   body{background:linear-gradient(145deg,#0B2559 0%,#1B5FA8 60%,#0D3880 100%);color:var(--txt);font-family:'Bricolage Grotesque',sans-serif;min-height:100vh;padding:14px}
   .top{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:10px 16px;background:rgba(22,49,84,.85);border:1px solid rgba(255,255,255,.1);border-radius:12px;margin-bottom:12px;color:#fff}
-  .top h1{font-size:17px;font-weight:800;margin-right:auto;color:#fff;letter-spacing:-.02em}
+  .top .marca{display:flex;align-items:center;gap:14px;margin-right:auto}
+  .top .marca img{height:44px;mix-blend-mode:screen;opacity:.95}
+  .top .marca .div{width:1.5px;height:38px;background:rgba(255,255,255,.25)}
+  .top h1{font-size:20px;font-weight:800;color:#fff;letter-spacing:.04em;margin:0}
   .top label{font-size:12px;font-weight:700;color:rgba(255,255,255,.8)}
   select{font-family:inherit;font-weight:600;font-size:12px;padding:5px 8px;border-radius:6px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.95);color:var(--txt);outline:none;cursor:pointer}
   .top > button{font-family:inherit;font-weight:800;font-size:11px;text-transform:uppercase;padding:7px 12px;border-radius:8px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.06);color:#fff;cursor:pointer}
@@ -68,7 +71,11 @@
 </head>
 <body>
 <div class="top">
-  <h1>EMCALA · Incentivos</h1>
+  <div class="marca">
+    <img src="../logo.png" alt="Surcala">
+    <div class="div"></div>
+    <h1>INCENTIVOS</h1>
+  </div>
   <button class="pri" id="btnActualizar">Actualizar</button>
   <button id="btnFoto">📷 Copiar foto</button>
   <input type="file" id="fileObj" accept=".xlsx,.xls" hidden>
