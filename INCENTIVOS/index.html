@@ -66,6 +66,8 @@
   <h1>EMCALA · Incentivos</h1>
   <button class="pri" id="btnActualizar">Actualizar</button>
   <button id="btnFoto">📷 Copiar foto</button>
+  <input type="file" id="fileObj" accept=".xlsx,.xls" hidden>
+  <button id="btnObj" hidden>📤 Subir objetivos</button>
   <div id="userBadgeContainer"></div>
 </div>
 <div id="status"></div>
@@ -85,14 +87,16 @@ const COB = [
   {key: 'sp', label: 'STELLA PURE GOLD', nuevos: true}
 ];
 // Marcas de VOLUMEN: vol = campo de la respuesta
+// obj = campo del objetivo en la tabla incentivos_objetivos de Supabase
 const VOL = [
-  {key: 'vmi', label: 'MICHELOB'},
-  {key: 'vsp', label: 'STELLA PURE GOLD'}
+  {key: 'vmi', label: 'MICHELOB', obj: 'obj_michelob'},
+  {key: 'vsp', label: 'STELLA PURE GOLD', obj: 'obj_stellapg'}
 ];
 
 let DATA = null;    // respuesta de req=incentivos: { lastDate, promotores: { codigo: { nombre, fechas: { fecha: {...} } } } }
 let CARTERA = null; // Map norm(promotor o código) -> cartera
 let MESAS = null;   // [{ promotor, supervisor, codigo }]
+let OBJ = null;     // Map norm(promotor) -> { obj_michelob, obj_stellapg } del mes comercial
 
 const $ = id => document.getElementById(id);
 const norm = s => String(s ?? '').trim().toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
@@ -157,7 +161,8 @@ async function actualizarTodo() {
   try {
     const [ventaOk] = await Promise.all([
       cargarVenta(),
-      cargarCarteraMesas().catch(e => { setStatus('No pude cargar cartera y mesas (' + e.message + ').'); })
+      cargarCarteraMesas().catch(e => { setStatus('No pude cargar cartera y mesas (' + e.message + ').'); }),
+      cargarObjetivos().catch(e => { OBJ = null; setStatus('No pude cargar los objetivos (' + e.message + ').'); })
     ]);
     if (!ventaOk) return;
     ultimoDia();
@@ -172,6 +177,105 @@ async function actualizarTodo() {
 }
 
 $('btnActualizar').onclick = actualizarTodo;
+
+// ===== Objetivos de volumen (Supabase: incentivos_objetivos) =====
+async function cargarObjetivos() {
+  const sb = EmcalaAuth.getSupabase();
+  if (!sb) throw new Error('sin conexión a Supabase');
+  const { data, error } = await sb.from('incentivos_objetivos')
+    .select('promotor, obj_michelob, obj_stellapg').eq('mes', MES);
+  if (error) throw new Error(error.message);
+  OBJ = new Map((data || []).map(o => [o.promotor, o]));
+}
+
+// Botón de subida: solo para el auditor (la tabla también lo exige en Supabase)
+(function () {
+  const ses = (typeof EmcalaAuth !== 'undefined') ? EmcalaAuth.getSession() : null;
+  if (ses && String(ses.rol).toLowerCase() === 'auditor') $('btnObj').hidden = false;
+})();
+$('btnObj').onclick = () => $('fileObj').click();
+
+// SheetJS se carga solo cuando hace falta leer el Excel
+function cargarSheetJS() {
+  if (typeof XLSX !== 'undefined') return Promise.resolve();
+  const fuentes = [
+    'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js',
+    'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'
+  ];
+  return fuentes.reduce((prom, url) => prom.then(() => {
+    if (typeof XLSX !== 'undefined') return;
+    return new Promise(res => {
+      const sc = document.createElement('script');
+      sc.src = url; sc.onload = res; sc.onerror = res;
+      document.head.appendChild(sc);
+    });
+  }), Promise.resolve()).then(() => {
+    if (typeof XLSX === 'undefined') throw new Error('no se pudo cargar el lector de Excel (revisá la conexión)');
+  });
+}
+
+// Lee el Excel de objetivos: busca la fila de encabezados con "Miche" y "PureGold";
+// el nombre del promotor es la primera celda de texto de cada fila de datos.
+function leerObjetivosExcel(filas) {
+  let hIdx = -1, cMi = -1, cSp = -1;
+  for (let i = 0; i < filas.length && hIdx < 0; i++) {
+    const f = filas[i] || [];
+    f.forEach((v, j) => {
+      const t = norm(v).replace(/\s+/g, '');
+      if (t.startsWith('MICHE')) cMi = j;
+      if (t.includes('PUREGOLD') || t === 'STELLAPG') cSp = j;
+    });
+    if (cMi >= 0 && cSp >= 0) hIdx = i; else { cMi = -1; cSp = -1; }
+  }
+  if (hIdx < 0) throw new Error('no encontré las columnas "Miche" y "PureGold" en el Excel');
+  const out = [];
+  for (let i = hIdx + 1; i < filas.length; i++) {
+    const f = filas[i] || [];
+    const nombre = f.find(v => typeof v === 'string' && v.trim() !== '');
+    if (!nombre) continue; // fila de totales u hoja vacía
+    const mi = Number(f[cMi]) || 0, sp = Number(f[cSp]) || 0;
+    out.push({ promotor: norm(nombre), promotor_nombre: String(nombre).trim(), obj_michelob: mi, obj_stellapg: sp });
+  }
+  if (!out.length) throw new Error('el Excel no tiene promotores debajo de los encabezados');
+  return out;
+}
+
+$('fileObj').onchange = async e => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  const btn = $('btnObj');
+  btn.disabled = true;
+  try {
+    setStatus('Leyendo objetivos…');
+    await cargarSheetJS();
+    const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
+    const filas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: null });
+    const objs = leerObjetivosExcel(filas);
+
+    const sb = EmcalaAuth.getSupabase();
+    const ahora = new Date().toISOString();
+    const { error: errUp } = await sb.from('incentivos_objetivos')
+      .upsert(objs.map(o => ({ ...o, mes: MES, actualizado_en: ahora })), { onConflict: 'mes,promotor' });
+    if (errUp) throw new Error(errUp.message);
+    // Se borran los promotores del mes que ya no vienen en el Excel
+    const lista = '(' + objs.map(o => '"' + o.promotor.replace(/"/g, '') + '"').join(',') + ')';
+    const { error: errDel } = await sb.from('incentivos_objetivos').delete().eq('mes', MES).not('promotor', 'in', lista);
+    if (errDel) throw new Error(errDel.message);
+
+    await cargarObjetivos();
+    render();
+    const tMi = objs.reduce((a, o) => a + o.obj_michelob, 0), tSp = objs.reduce((a, o) => a + o.obj_stellapg, 0);
+    const enMesas = MESAS ? new Set(MESAS.map(m => norm(m.promotor))) : null;
+    const sinMesa = enMesas ? objs.filter(o => !enMesas.has(o.promotor)).map(o => o.promotor_nombre) : [];
+    setStatus(`Objetivos cargados: ${objs.length} promotores · Michelob ${nfd(tMi)} · Pure Gold ${nfd(tSp)}` +
+      (sinMesa.length ? ` · sin mesa: ${sinMesa.join(', ')}` : ''));
+  } catch (err) {
+    setStatus('❌ Objetivos: ' + err.message);
+  } finally {
+    btn.disabled = false;
+  }
+};
 
 // ===== Cálculo por promotor =====
 // Para el día de corte D: acumulado del mes hasta D y valores del día D.
@@ -217,10 +321,18 @@ function pctCell(cartera, ccc, sep) {
   return `<td class="progress-cell"><span>${Math.round(p)}%</span><div class="progress-bar-bg"><div class="progress-bar-fill" style="width:${Math.min(p, 100)}%;background:${avanceColor(p)}"></div></div></td>`;
 }
 
+// Cumplimiento del objetivo: verde al 100%, naranja desde 70%, rojo por debajo
+function objColor(p) { return p >= 100 ? '#22c55e' : p >= 70 ? '#f97316' : '#ef4444'; }
+function pctObjCell(obj, acum) {
+  if (!obj) return '<td>—</td>';
+  const p = acum / obj * 100;
+  return `<td class="progress-cell"><span>${Math.round(p)}%</span><div class="progress-bar-bg"><div class="progress-bar-fill" style="width:${Math.min(p, 100)}%;background:${objColor(p)}"></div></div></td>`;
+}
+
 function filaVacia(name, cartera) {
   const cob = {}, vol = {};
   for (const b of COB) cob[b.key] = {ccc: 0, nuevos: 0};
-  for (const v of VOL) vol[v.key] = {acum: 0, dia: 0};
+  for (const v of VOL) vol[v.key] = {acum: 0, dia: 0, obj: 0};
   return {name, cartera, cob, vol};
 }
 
@@ -229,7 +341,7 @@ function sumar(items, name) {
   for (const p of items) {
     if (CARTERA) s.cartera += p.cartera;
     for (const b of COB) { s.cob[b.key].ccc += p.cob[b.key].ccc; s.cob[b.key].nuevos += p.cob[b.key].nuevos; }
-    for (const v of VOL) { s.vol[v.key].acum += p.vol[v.key].acum; s.vol[v.key].dia += p.vol[v.key].dia; }
+    for (const v of VOL) { s.vol[v.key].acum += p.vol[v.key].acum; s.vol[v.key].dia += p.vol[v.key].dia; s.vol[v.key].obj += p.vol[v.key].obj; }
   }
   return s;
 }
@@ -257,7 +369,10 @@ function filaCeldas(d, esProm) {
   }
   for (const v of VOL) {
     const x = d.vol[v.key];
-    h += celda(nfd(x.acum), esCeroVol(x.acum), true) + celda(nfd(x.dia), esCeroVol(x.dia), false);
+    h += `<td class="sep">${x.obj ? nfd(x.obj) : '—'}</td>` +
+         celda(nfd(x.acum), esCeroVol(x.acum), false) +
+         pctObjCell(x.obj, x.acum) +
+         celda(nfd(x.dia), esCeroVol(x.dia), false);
   }
   return h;
 }
@@ -284,8 +399,10 @@ function render() {
     if (k) {
       const c = calc.get(k);
       for (const b of COB) r.cob[b.key] = {ccc: c.cob[b.key].ccc.size, nuevos: c.cob[b.key].nuevos.size};
-      for (const v of VOL) r.vol[v.key] = {...c.vol[v.key]};
+      for (const v of VOL) r.vol[v.key] = {...c.vol[v.key], obj: 0};
     }
+    const o = OBJ ? (OBJ.get(kn) || (k ? OBJ.get(norm(calc.get(k).nombre)) : null)) : null;
+    if (o) for (const v of VOL) r.vol[v.key].obj = Number(o[v.obj]) || 0;
     return r;
   };
 
@@ -309,13 +426,13 @@ function render() {
   const nCob = COB.reduce((n, b) => n + (b.nuevos ? 3 : 2), 0);
   let html = '<table><thead>';
   html += `<tr><th rowspan="3" class="name">SDV PROMOTOR</th><th rowspan="3" class="sep">CARTERA</th>` +
-          `<th colspan="${nCob}" class="sep">COBERTURA</th><th colspan="${VOL.length * 2}" class="sep">VOLUMEN</th></tr>`;
+          `<th colspan="${nCob}" class="sep">COBERTURA</th><th colspan="${VOL.length * 4}" class="sep">VOLUMEN</th></tr>`;
   html += '<tr>' +
     COB.map(b => `<th colspan="${b.nuevos ? 3 : 2}" class="sep">${b.label}</th>`).join('') +
-    VOL.map(v => `<th colspan="2" class="sep">${v.label}</th>`).join('') + '</tr>';
+    VOL.map(v => `<th colspan="4" class="sep">${v.label}</th>`).join('') + '</tr>';
   html += '<tr>' +
     COB.map(b => '<th class="sep">CCC</th><th>AVANCE</th>' + (b.nuevos ? '<th>NUEVOS</th>' : '')).join('') +
-    VOL.map(() => '<th class="sep">ACUMULADO</th><th>VENTA DIARIA</th>').join('') + '</tr>';
+    VOL.map(() => '<th class="sep">OBJETIVO</th><th>ACUMULADO</th><th>% OBJ</th><th>VENTA DIARIA</th>').join('') + '</tr>';
   html += '</thead><tbody>';
 
   const todos = [];
