@@ -40,6 +40,11 @@
   tr.sdv-row td.name{font-size:13.5px;color:#fff}
   tr.grand-row td{background:#0B2559;color:#fff;font-weight:800;font-size:15px;padding:4px 6px;text-transform:uppercase;border-bottom:none}
   tr.grand-row td.name{font-size:14px;color:#fff}
+  /* Columna OBJETIVO en un tono más claro */
+  thead th.obj{background:#4f8fd6}
+  tr.prom-row td.obj{background:#e8f1fc}
+  tr.sdv-row td.obj{background:#3f7fc7}
+  tr.grand-row td.obj{background:#24467f}
   .progress-cell{position:relative;width:65px;min-width:65px;font-size:11px;font-weight:800;color:var(--txt);vertical-align:middle;padding:0 4px!important;text-align:center;overflow:hidden;background:transparent!important}
   .progress-bar-bg{position:absolute;top:2px;left:2px;width:calc(100% - 4px);height:calc(100% - 4px);background:#4a5568;border-radius:4px;z-index:0;overflow:hidden}
   .progress-bar-fill{position:absolute;top:0;left:0;height:100%;border-radius:3px;z-index:0}
@@ -374,14 +379,14 @@ function filaCeldas(d, esProm) {
   h += `<td class="sep">${d.cartera === null ? '—' : nf(d.cartera)}</td>`;
   for (const b of COB) {
     const x = d.cob[b.key];
-    h += celda(nf(x.ccc), x.ccc === 0, true) +
-         `<td>${x.obj ? nf(x.obj) : '—'}</td>` +
+    h += `<td class="sep obj">${x.obj ? nf(x.obj) : '—'}</td>` +
+         celda(nf(x.ccc), x.ccc === 0, false) +
          pctObjCell(x.obj, x.ccc);
     if (b.nuevos) h += celda(nf(x.nuevos), x.nuevos === 0, false);
   }
   for (const v of VOL) {
     const x = d.vol[v.key];
-    h += `<td class="sep">${x.obj ? nfd(x.obj) : '—'}</td>` +
+    h += `<td class="sep obj">${x.obj ? nfd(x.obj) : '—'}</td>` +
          celda(nfd(x.acum), esCeroVol(x.acum), false) +
          pctObjCell(x.obj, x.acum) +
          celda(nfd(x.dia), esCeroVol(x.dia), false);
@@ -449,8 +454,8 @@ function render() {
     COB.map(b => `<th colspan="${b.nuevos ? 4 : 3}" class="sep">${b.label}</th>`).join('') +
     VOL.map(v => `<th colspan="4" class="sep">${v.label}</th>`).join('') + '</tr>';
   html += '<tr>' +
-    COB.map(b => '<th class="sep">CCC</th><th>OBJETIVO</th><th>AVANCE</th>' + (b.nuevos ? '<th>NUEVOS</th>' : '')).join('') +
-    VOL.map(() => '<th class="sep">OBJETIVO</th><th>ACUMULADO</th><th>% OBJ</th><th>VENTA DIARIA</th>').join('') + '</tr>';
+    COB.map(b => '<th class="sep obj">OBJETIVO</th><th>CCC</th><th>AVANCE</th>' + (b.nuevos ? '<th>NUEVOS</th>' : '')).join('') +
+    VOL.map(() => '<th class="sep obj">OBJETIVO</th><th>ACUMULADO</th><th>% OBJ</th><th>VENTA DIARIA</th>').join('') + '</tr>';
   html += '</thead><tbody>';
 
   const todos = [];
