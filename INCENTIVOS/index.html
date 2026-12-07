@@ -86,6 +86,11 @@ const COB = [
   {key: 'mi', label: 'MICHELOB', nuevos: true},
   {key: 'sp', label: 'STELLA PURE GOLD', nuevos: true}
 ];
+// Objetivo de cobertura (CCC) = % de la cartera total de cada promotor, según la mesa
+const OBJ_COB_ARES  = {mi: 0.75, sp: 0.75}; // mesa de Ares Pedro
+const OBJ_COB_RESTO = {mi: 0.15, sp: 0.12}; // resto de las mesas
+const pctObjCob = spv => norm(spv).split(' ').includes('ARES') ? OBJ_COB_ARES : OBJ_COB_RESTO;
+// PUNTAJE TOTAL: 4 pilares de 25% (cobertura y volumen de cada marca); cada pilar con tope 100%
 // Marcas de VOLUMEN: vol = campo de la respuesta
 // obj = campo del objetivo en la tabla incentivos_objetivos de Supabase
 const VOL = [
@@ -313,14 +318,6 @@ function calcularPromotores(D) {
 }
 
 // ===== Render =====
-function avanceColor(p) { return p >= 60 ? '#f97316' : p >= 15 ? '#ef4444' : '#94a3b8'; }
-
-function pctCell(cartera, ccc, sep) {
-  if (cartera === null) return `<td class="${sep ? 'sep' : ''}">—</td>`;
-  const p = cartera ? ccc / cartera * 100 : 0;
-  return `<td class="progress-cell"><span>${Math.round(p)}%</span><div class="progress-bar-bg"><div class="progress-bar-fill" style="width:${Math.min(p, 100)}%;background:${avanceColor(p)}"></div></div></td>`;
-}
-
 // Cumplimiento del objetivo: verde al 100%, naranja desde 70%, rojo por debajo
 function objColor(p) { return p >= 100 ? '#22c55e' : p >= 70 ? '#f97316' : '#ef4444'; }
 function pctObjCell(obj, acum) {
@@ -329,9 +326,22 @@ function pctObjCell(obj, acum) {
   return `<td class="progress-cell"><span>${Math.round(p)}%</span><div class="progress-bar-bg"><div class="progress-bar-fill" style="width:${Math.min(p, 100)}%;background:${objColor(p)}"></div></div></td>`;
 }
 
+// Puntaje total: suma de pilares de 25%, cada uno = cumplimiento con tope 100%
+function puntaje(d) {
+  const cumple = (val, obj) => obj ? Math.min(val / obj, 1) : 0;
+  const pilares = [
+    ...COB.map(b => cumple(d.cob[b.key].ccc, d.cob[b.key].obj)),
+    ...VOL.map(v => cumple(d.vol[v.key].acum, d.vol[v.key].obj))
+  ];
+  return pilares.reduce((a, c) => a + c, 0) / pilares.length * 100;
+}
+function puntajeCell(p) {
+  return `<td class="progress-cell sep"><span>${Math.round(p)}%</span><div class="progress-bar-bg"><div class="progress-bar-fill" style="width:${Math.min(p, 100)}%;background:${objColor(p)}"></div></div></td>`;
+}
+
 function filaVacia(name, cartera) {
   const cob = {}, vol = {};
-  for (const b of COB) cob[b.key] = {ccc: 0, nuevos: 0};
+  for (const b of COB) cob[b.key] = {ccc: 0, nuevos: 0, obj: 0};
   for (const v of VOL) vol[v.key] = {acum: 0, dia: 0, obj: 0};
   return {name, cartera, cob, vol};
 }
@@ -340,7 +350,7 @@ function sumar(items, name) {
   const s = filaVacia(name, CARTERA ? 0 : null);
   for (const p of items) {
     if (CARTERA) s.cartera += p.cartera;
-    for (const b of COB) { s.cob[b.key].ccc += p.cob[b.key].ccc; s.cob[b.key].nuevos += p.cob[b.key].nuevos; }
+    for (const b of COB) { s.cob[b.key].ccc += p.cob[b.key].ccc; s.cob[b.key].nuevos += p.cob[b.key].nuevos; s.cob[b.key].obj += p.cob[b.key].obj; }
     for (const v of VOL) { s.vol[v.key].acum += p.vol[v.key].acum; s.vol[v.key].dia += p.vol[v.key].dia; s.vol[v.key].obj += p.vol[v.key].obj; }
   }
   return s;
@@ -364,7 +374,9 @@ function filaCeldas(d, esProm) {
   h += `<td class="sep">${d.cartera === null ? '—' : nf(d.cartera)}</td>`;
   for (const b of COB) {
     const x = d.cob[b.key];
-    h += celda(nf(x.ccc), x.ccc === 0, true) + pctCell(d.cartera, x.ccc);
+    h += celda(nf(x.ccc), x.ccc === 0, true) +
+         `<td>${x.obj ? nf(x.obj) : '—'}</td>` +
+         pctObjCell(x.obj, x.ccc);
     if (b.nuevos) h += celda(nf(x.nuevos), x.nuevos === 0, false);
   }
   for (const v of VOL) {
@@ -374,6 +386,7 @@ function filaCeldas(d, esProm) {
          pctObjCell(x.obj, x.acum) +
          celda(nfd(x.dia), esCeroVol(x.dia), false);
   }
+  h += puntajeCell(puntaje(d));
   return h;
 }
 
@@ -389,7 +402,7 @@ function render() {
   const calc = calcularPromotores(D);
 
   const usados = new Set();
-  const fila = (name, codigo) => {
+  const fila = (name, codigo, spv) => {
     const kc = norm(codigo), kn = norm(name);
     let k = calc.has(kc) ? kc : null;
     if (!k) for (const [kk, v] of calc) if (norm(v.nombre) === kn) { k = kk; break; }
@@ -403,6 +416,11 @@ function render() {
     }
     const o = OBJ ? (OBJ.get(kn) || (k ? OBJ.get(norm(calc.get(k).nombre)) : null)) : null;
     if (o) for (const v of VOL) r.vol[v.key].obj = Number(o[v.obj]) || 0;
+    // Objetivo de cobertura: clientes a cubrir = cartera × % de la mesa (redondeado hacia arriba)
+    if (cartera) {
+      const pct = pctObjCob(spv || '');
+      for (const b of COB) r.cob[b.key].obj = Math.ceil(cartera * pct[b.key]);
+    }
     return r;
   };
 
@@ -415,23 +433,23 @@ function render() {
     }
     for (const [spv, ps] of porSpv) {
       if (!SPV_MOSTRAR.some(x => norm(spv).includes(x))) continue;
-      grupos.push({spv, items: ps.map(p => fila(p.promotor, p.codigo))});
+      grupos.push({spv, items: ps.map(p => fila(p.promotor, p.codigo, spv))});
     }
   } else {
     // Sin mesas: se listan los promotores tal como vienen del Planificador
-    grupos.push({spv: 'PROMOTORES', items: [...calc.keys()].map(k => fila(calc.get(k).nombre, k))});
+    grupos.push({spv: 'PROMOTORES', items: [...calc.keys()].map(k => fila(calc.get(k).nombre, k, ''))});
   }
 
   // Encabezados en tres niveles: COBERTURA / VOLUMEN, marca y métrica
-  const nCob = COB.reduce((n, b) => n + (b.nuevos ? 3 : 2), 0);
+  const nCob = COB.reduce((n, b) => n + (b.nuevos ? 4 : 3), 0);
   let html = '<table><thead>';
   html += `<tr><th rowspan="3" class="name">SDV PROMOTOR</th><th rowspan="3" class="sep">CARTERA</th>` +
-          `<th colspan="${nCob}" class="sep">COBERTURA</th><th colspan="${VOL.length * 4}" class="sep">VOLUMEN</th></tr>`;
+          `<th colspan="${nCob}" class="sep">COBERTURA</th><th colspan="${VOL.length * 4}" class="sep">VOLUMEN</th><th rowspan="3" class="sep">PUNTAJE<br>TOTAL</th></tr>`;
   html += '<tr>' +
-    COB.map(b => `<th colspan="${b.nuevos ? 3 : 2}" class="sep">${b.label}</th>`).join('') +
+    COB.map(b => `<th colspan="${b.nuevos ? 4 : 3}" class="sep">${b.label}</th>`).join('') +
     VOL.map(v => `<th colspan="4" class="sep">${v.label}</th>`).join('') + '</tr>';
   html += '<tr>' +
-    COB.map(b => '<th class="sep">CCC</th><th>AVANCE</th>' + (b.nuevos ? '<th>NUEVOS</th>' : '')).join('') +
+    COB.map(b => '<th class="sep">CCC</th><th>OBJETIVO</th><th>AVANCE</th>' + (b.nuevos ? '<th>NUEVOS</th>' : '')).join('') +
     VOL.map(() => '<th class="sep">OBJETIVO</th><th>ACUMULADO</th><th>% OBJ</th><th>VENTA DIARIA</th>').join('') + '</tr>';
   html += '</thead><tbody>';
 
