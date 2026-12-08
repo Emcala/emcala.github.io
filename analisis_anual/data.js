@@ -200,6 +200,18 @@ function volOf(r, pg) { return isMarket(pg) ? r.bul : r.hl; }
 function volLbl(pg) { return isMarket(pg) ? 'Bultos' : 'HL'; }
 function unColor(pg) { return UN_LIST.find(u => u.key === ST[pg].un)?.color || '#f97316'; }
 
+// Venta de depósito (VEND 100, "VTA DEPOSITO"): no tiene promotor en Mesas, así que se suma a
+// LEMOS PATRICIA (VEND 51). Solo afecta la lectura: en Supabase la fila queda con su código original.
+const VEND_DEPOSITO = '100';
+const VEND_DESTINO_DEPOSITO = '51';
+const NOMBRE_DESTINO_DEPOSITO = 'LEMOS PATRICIA';
+function normVend(r) {
+  return (r.codS2 && !isNaN(parseInt(r.codS2, 10))) ? String(parseInt(r.codS2, 10)) : (r.codS2 || '');
+}
+function esDeposito(r) {
+  return normVend(r) === VEND_DEPOSITO || r.sdv2 === 'VTA DEPOSITO';
+}
+
 // Build row filter from activePromos
 function makePromoFilter(pg) {
   const ap = ST[pg].activePromos;
@@ -224,8 +236,11 @@ function makePromoFilter(pg) {
 
   if (activeVends.size === 0 && activeSdv2.size === 0) return () => true; // safety
 
+  const vendDestino = (window.NAME_TO_VEND && window.NAME_TO_VEND[NOMBRE_DESTINO_DEPOSITO]) || VEND_DESTINO_DEPOSITO;
+
   return r => {
-    const normalizedVend = (r.codS2 && !isNaN(parseInt(r.codS2, 10))) ? String(parseInt(r.codS2, 10)) : (r.codS2 || '');
+    if (esDeposito(r)) return activeVends.has(vendDestino) || activeSdv2.has(NOMBRE_DESTINO_DEPOSITO);
+    const normalizedVend = normVend(r);
     if (normalizedVend !== '') {
       return activeVends.has(normalizedVend);
     }
@@ -291,7 +306,7 @@ function canalFilter(r, canal) {
   const mesaCanal = (window.VEND_TO_CANAL && window.VEND_TO_CANAL[normalizedVend]) || '';
 
   switch (canal) {
-    case 'TODOS': return r.canal !== 'NO';
+    case 'TODOS': return r.canal !== 'NO' || esDeposito(r);
     case 'KT': return r.canal === 'K+T';
     case 'AS': return r.canal === 'AS' && mesaCanal === 'AS';
     case 'KTAS': return r.canal === 'AS' && mesaCanal !== 'AS';
