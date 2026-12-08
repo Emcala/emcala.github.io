@@ -464,16 +464,18 @@
             
             // Limpiar BOM
             const cleanText = text.replace(/^\uFEFF/, '');
-            const lines = cleanText.split('\n');
-            if (lines.length < 2) { 
+            // Solo hace falta la primera línea para detectar el tipo (la plana cruda pesa ~100 MB:
+            // no se parte todo el archivo en líneas acá).
+            const finPrimera = cleanText.indexOf('\n');
+            if (finPrimera < 0 || !cleanText.slice(finPrimera + 1, finPrimera + 20000).trim()) { 
               alert('CSV vacío o sin datos'); 
               btnImportAuto.innerHTML = origText;
               btnImportAuto.disabled = false;
               return; 
             }
             
-            const firstLine = lines[0];
-            const separator = firstLine.includes(';') ? ';' : ',';
+            const firstLine = cleanText.slice(0, finPrimera).replace(/\r$/, '');
+            const separator = firstLine.includes('\t') ? '\t' : (firstLine.includes(';') ? ';' : ',');
             const headers = firstLine.split(separator).map(s => s.trim().toLowerCase());
             
             // --- DETECCION SKUs ---
@@ -517,14 +519,23 @@
                 return;
               }
               if (esSkusNube) {
-                // Los SKUs ya están en la nube. El Planificador todavía lee SKUs de la planilla
-                // (el paso de lectura desde la nube es el siguiente), así que no se suben a GAS.
-                alert('✅ SKUs cargados en la nube.\n\nTodavía el Planificador lee los SKUs de la planilla: la lectura desde la nube es el siguiente paso.');
+                // El Planificador lee los SKUs de la nube al importar ventas.
+                alert('✅ SKUs cargados en la nube (' + (resumen.skus || 0).toLocaleString('es-AR') + ').');
                 btnImportAuto.innerHTML = origText;
                 btnImportAuto.disabled = false;
                 return;
               }
-              // Tareas: sigue también a la planilla (GAS) para que el Planificador vea los cambios.
+              // Tareas: Supabase es la única fuente (la hoja TareasCliente del GAS ya no se escribe).
+              tareasMaster = null;
+              tareasUng = null;
+              tareasSyncedMonth = null;
+              alert('✅ Plana de Tareas de ' + resumen.mes + ' cargada en la nube.\n\n' +
+                (resumen.filasLeidas || 0).toLocaleString('es-AR') + ' filas leídas del archivo → ' +
+                (resumen.tareas || 0).toLocaleString('es-AR') + ' tareas de Cerveza y NABS en ' +
+                (resumen.clientes || 0).toLocaleString('es-AR') + ' clientes.');
+              btnImportAuto.innerHTML = origText;
+              btnImportAuto.disabled = false;
+              return;
             }
 
             if (!isVentas && !isTareas && !isSkus) {
@@ -536,23 +547,17 @@
             
             // -- LOGICA VENTAS --
             if (isVentas) {
-              // Solo sincronizar si no se cargaron previamente
-              if (!skuMaster || skuMaster.length === 0) {
-                await syncSkus();
-              }
+              // Todo lo que valida el CV se lee de Supabase en el momento de importar,
+              // así una plana recién cargada siempre se toma (sin cachés de la apertura de la página).
+              btnImportAuto.innerHTML = '⏳ Leyendo SKUs, tareas y días de visita...';
               const dInput = document.getElementById('date-input').value;
               const { month: cm } = window.getCommercialMonthAndStart(dInput);
-              let okTareas = true;
-              if (tareasSyncedMonth !== cm) {
-                okTareas = await syncTareas(cm);
-              }
-              if (!okTareas) {
-                const continuar = confirm('No se pudo cargar la Plana de Tareas.\nLa validación de CV puede salir en 0 para todos los promotores.\n\n¿Querés continuar igual con la importación de ventas?');
-                if (!continuar) {
-                  btnImportAuto.innerHTML = origText;
-                  btnImportAuto.disabled = false;
-                  return;
-                }
+              const errorCV = await cargarDatosCV(cm);
+              if (errorCV) {
+                alert('❌ No se importaron las ventas.\n\n' + errorCV);
+                btnImportAuto.innerHTML = origText;
+                btnImportAuto.disabled = false;
+                return;
               }
               
               btnImportAuto.innerHTML = '⏳ Procesando CSV de Ventas...';
@@ -570,98 +575,19 @@
               return;
             }
             
-            // -- LOGICA TAREAS --
+            // -- LOGICA TAREAS (formato viejo, sin columna DIA) --
+            // Ya no se sube a la planilla del GAS: la plana va solo a Supabase y necesita DIA para saber el mes.
             if (isTareas) {
-              btnImportAuto.innerHTML = '⏳ Procesando Plana de Tareas...';
-              const tareasPorCliente = {};
-              for (let i = 1; i < lines.length; i++) {
-                const line = lines[i].trim();
-                if (!line) continue;
-                const cols = line.split(separator);
-                if (cols.length <= Math.max(idxClienteTarea, idxTarea)) continue;
-                const clienteId = (cols[idxClienteTarea] || '').trim();
-                const tarea = (cols[idxTarea] || '').trim();
-                if (!clienteId || !tarea) continue;
-                if (!tareasPorCliente[clienteId]) tareasPorCliente[clienteId] = new Set();
-                tareasPorCliente[clienteId].add(tarea);
-              }
-              const clientesConTarea = Object.keys(tareasPorCliente);
-              if (clientesConTarea.length === 0) { 
-                alert('No se encontraron tareas asignadas en el CSV.'); 
-                btnImportAuto.innerHTML = origText;
-                btnImportAuto.disabled = false;
-                return; 
-              }
-              
-              const tareasPayload = {};
-              let totalTareas = 0;
-              clientesConTarea.forEach(cid => { 
-                const arr = Array.from(tareasPorCliente[cid]);
-                tareasPayload[cid] = arr;
-                totalTareas += arr.length;
-              });
-
-              const cMonth = window.getCommercialMonthAndStart(document.getElementById('date-input').value).month;
-              try {
-                const response = await fetch(SCRIPT_URL, {
-                  method: 'POST',
-                  body: JSON.stringify({ req: 'upload_tareas', token: await EmcalaAuth.getAccessToken(), month: cMonth, tareas: tareasPayload })
-                });
-                const result = await response.json();
-                if (result.status === 'success') {
-                  alert(`¡Plana de Tareas de ${cMonth} actualizada correctamente en la nube!\n(${totalTareas} tareas asignadas en ${clientesConTarea.length} clientes)`);
-                  await syncTareas(cMonth, true); 
-                } else {
-                  alert('Hubo un problema: ' + result.message);
-                }
-              } catch(err) {
-                console.error(err);
-                alert('Error de conexión al subir la Plana de Tareas: ' + err.message);
-              }
+              alert('⚠️ Este archivo de tareas no tiene la columna DIA.\n\nSubí la plana de tareas tal como la bajás de CMQ (con CLIENTE_ID, TAREA, BUSINESS y DIA). El filtro se hace solo.');
               btnImportAuto.innerHTML = origText;
               btnImportAuto.disabled = false;
               return;
             }
             
-            // -- LOGICA SKUS --
+            // -- LOGICA SKUS (formato viejo) --
+            // Ya no se sube a la planilla del GAS: el Planificador lee los SKUs de la nube.
             if (isSkus) {
-              btnImportAuto.innerHTML = '⏳ Procesando SKUs...';
-              let idxS = idxShortSKU !== -1 ? idxShortSKU : idxFullSKU;
-              let idxF = idxFullSKU !== -1 ? idxFullSKU : idxShortSKU;
-              
-              const skus = [];
-              for (let i = 1; i < lines.length; i++) {
-                const line = lines[i].trim();
-                if (!line) continue;
-                const cols = line.split(separator).map(s => s.trim());
-                if (cols.length > Math.max(idxIdSKU, idxS, idxF) && cols[idxIdSKU]) {
-                  skus.push({ id: cols[idxIdSKU], s: cols[idxS] || '', f: cols[idxF] || '' });
-                }
-              }
-              if (skus.length === 0) { 
-                alert('No se encontraron SKUs en el CSV.'); 
-                btnImportAuto.innerHTML = origText;
-                btnImportAuto.disabled = false;
-                return; 
-              }
-              
-              try {
-                const response = await fetch(SCRIPT_URL, {
-                  method: 'POST',
-                  body: JSON.stringify({ req: 'upload_skus', token: await EmcalaAuth.getAccessToken(), skus: skus })
-                });
-                const result = await response.json();
-                if (result.status === 'success') {
-                  alert('¡Maestro de SKUs actualizado correctamente en la nube!\nTodos los usuarios verán los nuevos SKUs en su próxima sincronización.');
-                  await syncSkus(); 
-                  document.getElementById('btn-sync').click();
-                } else {
-                  alert('Hubo un problema: ' + result.message);
-                }
-              } catch(err) {
-                console.error(err);
-                alert('Error de conexión al subir SKUs: ' + err.message);
-              }
+              alert('⚠️ Este archivo de SKUs tiene el formato viejo.\n\nSubí el maestro con las columnas sku_id y full_description para cargarlo en la nube.');
               btnImportAuto.innerHTML = origText;
               btnImportAuto.disabled = false;
               return;
@@ -719,7 +645,7 @@
       {
         const d = dateEl.value;
         const cm = window.getCommercialMonthAndStart(d).month;
-        const pfUrl = `${SCRIPT_URL}?req=init_bundle&date=${d}&cMonth=${cm}&spv=ALL&_t=${Date.now()}`;
+        const pfUrl = `${SCRIPT_URL}?req=init_bundle&date=${d}&cMonth=${cm}&spv=ALL&skipSkus=1&skipTareas=1&_t=${Date.now()}`;
         window._prefetchedBundle = EmcalaAuth.conToken(pfUrl).then(u => fetchConTimeout(u, {}, 45000)).then(r => r.ok ? r.json() : null).catch(() => null);
       }
 

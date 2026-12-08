@@ -93,6 +93,7 @@
           }
         });
       }
+      const cacheTareasCliente = new Map();   // tareas del cliente ya clasificadas (una vez por cliente)
       // Acumulador de ventas: { [plannerDate]: { [promoterNameUpper]: { cerveza: 0, nabs: 0 } } }
       let allDatesSales = {};
       let totalLinesProcessed = 0;
@@ -252,61 +253,42 @@
         }
 
         // 3) VALIDACIÓN CV (Creación de Valor a nivel de segmento)
-        // El cliente cumple el CV de un segmento si compró un SKU de ese segmento 
-        // Y tenía asignada al menos una tarea correspondiente a ese mismo segmento.
-        let hasCervezaTask = false;
-        let hasCoreTask = false;
-        let hasAboveCoreTask = false;
-        let hasValueTask = false;
-        let hasLatonesTask = false;
-        let hasBalancedTask = false;
-        let hasNabsTask = false;
-
+        // El cliente cumple el CV de un segmento si compró un SKU de ese segmento Y ese SKU valida
+        // una de sus tareas del segmento: tarea con marca -> solo SKUs de esa marca; tarea genérica ->
+        // cualquier SKU del segmento. El maestro de SKUs sigue siendo la compuerta.
+        // CV NABS (único): cuentan las tareas con BUSINESS = UNG.
         const normClientId = String(clientId).replace(/^0+/, '');
-        if (tareasMaster) {
-          const tareasSet = tareasMaster[clientId] || tareasMaster[normClientId];
-          if (tareasSet) {
-             for (const t of tareasSet) {
-               const tUpper = String(t).trim().toUpperCase();
-               
-               // Clasificar la tarea según las marcas/reglas del negocio
-               // (mismas marcas que ya usa la clasificación de ventas más abajo — mantener ambas listas sincronizadas)
-               const tAbove = tUpper.includes('ANDES') || tUpper.includes('MICHELOB') || tUpper.includes('STELLA') || tUpper.includes('PATAGONIA') || tUpper.includes('CORONA') || tUpper.includes('GOOSE') || tUpper.includes('TEMPLE');
-               const tCore = tUpper.includes('QUILMES') || tUpper.includes('BRAHMA') || tUpper.includes('BUDWEISER');
-               const tValue = tUpper.includes('1890') || tUpper.includes('BAJO CERO');
-               const tBalanced = tUpper.includes('MICHELOB') || (tUpper.includes('STELLA') && tUpper.includes('PURE GOLD')) || tUpper.includes('SIN ALCOHOL');
-               const tLatones = tUpper.includes('LATON') || tUpper.includes('LATONES') || tUpper.includes('710');
-               const tNabs = tUpper.includes('UNG') || tUpper.includes('NABS') || tUpper.includes('GATORADE') || tUpper.includes('RED BULL') || tUpper.includes('ROCKSTAR');
-               
-               const tCerveza = tAbove || tCore || tValue || tBalanced || tUpper.includes('CERVEZA') || tUpper.includes('CZA');
-
-               if (tCerveza) hasCervezaTask = true;
-               if (tAbove) hasAboveCoreTask = true;
-               if (tCore) hasCoreTask = true;
-               if (tValue) hasValueTask = true;
-               if (tBalanced) hasBalancedTask = true;
-               if (tLatones) hasLatonesTask = true;
-               if (tNabs) hasNabsTask = true;
-             }
-          }
+        let tareasCli = cacheTareasCliente.get(normClientId);
+        if (tareasCli === undefined) {
+          tareasCli = construirTareasCliente(clientId, normClientId);
+          cacheTareasCliente.set(normClientId, tareasCli);
         }
 
-        // Agregar al CV si el SKU vendido está en el maestro que valida y cumple la tarea
-        // del mismo segmento (gate de día de visita eliminado).
         if (skuData && csvSkuCode) {
-          if (isCerveza && hasCervezaTask) pSales.cvClientsCerveza.add(clientId);
-          if (isCore && hasCoreTask) pSales.cvClientsCore.add(clientId);
-          if (isAboveCore && hasAboveCoreTask) pSales.cvClientsAboveCore.add(clientId);
-          if (isValue && hasValueTask) pSales.cvClientsValue.add(clientId);
-          if (isLatones && hasLatonesTask) pSales.cvClientsLatones.add(clientId);
-          if (isBalanced && hasBalancedTask) pSales.cvClientsBalanced.add(clientId);
-          if (isNabs && hasNabsTask) pSales.cvClientsNabs.add(clientId);
+          let okCerveza = false, okCore = false, okAbove = false, okValue = false, okLatones = false, okBalanced = false, okNabs = false;
+          for (const tk of tareasCli) {
+            if (!tareaValidaSku(tk, normalizedCsvSku)) continue;
+            if (tk.tCerveza) okCerveza = true;
+            if (tk.tCore) okCore = true;
+            if (tk.tAbove) okAbove = true;
+            if (tk.tValue) okValue = true;
+            if (tk.tLatones) okLatones = true;
+            if (tk.tBalanced) okBalanced = true;
+            if (tk.tNabs) okNabs = true;
+          }
+          if (isCerveza && okCerveza) pSales.cvClientsCerveza.add(clientId);
+          if (isCore && okCore) pSales.cvClientsCore.add(clientId);
+          if (isAboveCore && okAbove) pSales.cvClientsAboveCore.add(clientId);
+          if (isValue && okValue) pSales.cvClientsValue.add(clientId);
+          if (isLatones && okLatones) pSales.cvClientsLatones.add(clientId);
+          if (isBalanced && okBalanced) pSales.cvClientsBalanced.add(clientId);
+          if (isNabs && okNabs) pSales.cvClientsNabs.add(clientId);
           // Aguas no tiene foco de CV — no cuenta nunca
           // UngTop pertenece al segmento NABS, usa la misma tarea que NABS
-          if (isUngTop && hasNabsTask) pSales.cvClientsUngTop.add(clientId);
+          if (isUngTop && okNabs) pSales.cvClientsUngTop.add(clientId);
 
           // Eficiencia (Cualquier tarea cumplida)
-          if ((isCerveza && hasCervezaTask) || (isNabs && hasNabsTask)) {
+          if ((isCerveza && okCerveza) || (isNabs && okNabs)) {
             pSales.cvClientsEficiencia.add(clientId);
           }
         }

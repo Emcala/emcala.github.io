@@ -1,75 +1,239 @@
-// === SKU Master (solo en memoria, nunca en localStorage) ===
+// =====================================================================
+    // Datos que validan el CV — se leen de SUPABASE al importar ventas:
+    //   1) Maestro de SKUs habilitados (RPC planificador_skus_ids: id_sku distintos)
+    //   2) Plana de Tareas del mes comercial (planificador_tareas, solo CZA y UNG)
+    //   3) Días de visita por cliente (maestro de clientes de Axum en zonas_surcala_base)
+    // Nada de esto pasa por el GAS ni queda cacheado de la apertura de la página.
+    // =====================================================================
+    // skuMaster se declara en main.js: [{ id }] — csv-parser.js solo usa el id como compuerta
+    let tareasMaster = null;        // { clienteId: Set(tarea) }
+    let tareasUng = null;           // { clienteId: Set(tarea) } solo tareas con BUSINESS = UNG (CV NABS único)
+    let tareasMeta = null;          // { clienteId: { tarea: {marca, segmento} } } tal como vienen en la plana
+    let marcaSkus = null;           // { MARCA: Set(sku normalizado) } marcas sacadas de los SKUs que validan (RPC planificador_skus_marcas)
+    let tareasSyncedMonth = null;
+    let visitasMaster = null;       // { clienteId: Set(díaSemana 0-6) }  (1 = lunes ... 6 = sábado)
+
     function loadSkuMaster() {
-      // SKUs se cargan exclusivamente desde la nube via syncSkus()
-      // Esta función existe como placeholder para compatibilidad
-      if (!skuMaster || skuMaster.length === 0) {
-        skuMaster = [];
-      }
+      if (!skuMaster) skuMaster = [];
+    }
+
+    function normalizarIdCliente(raw) {
+      return String(raw || '').replace(/["']/g, '').trim().replace(/^0+/, '');
     }
 
     async function syncSkus() {
-      try {
-        const response = await fetchConTimeout(await EmcalaAuth.conToken(`${SCRIPT_URL}?req=skus`));
-        const result = await response.json();
-        if (EmcalaAuth.sesionRechazada(result, 'No tenés permisos para leer SKUs')) return false;
-        if (result.status === 'success' && result.skus) {
-          skuMaster = result.skus;
-          console.log('SKU Master sincronizado:', skuMaster.length, 'items');
-          return true;
-        }
-      } catch (e) {
-        console.error('Error al sincronizar SKUs:', e);
-      }
-      return false;
+      const res = await EmcalaAuth.sbRest('rpc/planificador_skus_ids', { method: 'POST', body: {} });
+      const filas = await res.json();
+      skuMaster = (filas || []).map(f => ({ id: f.id_sku })).filter(x => x.id);
+      console.log('SKUs habilitados (Supabase):', skuMaster.length);
+      return skuMaster.length;
     }
 
-    // === Plana de Tareas (validación CV): { clienteId: Set(tarea1, tarea2, ...) } ===
-    // Se cachea por mes comercial durante la sesión — no se vuelve a pedir si ya se trajo ese mes.
-    let tareasMaster = null;
-    let tareasSyncedMonth = null;
+    // Marcas: se detectan en la descripción de los SKUs que validan (SQL, planificador_skus_marcas)
+    // y en el texto de la tarea (acá). MANTENER LAS DOS LISTAS IGUALES.
+    const MARCAS_CV = [
+      ['GATORADE', /GATORADE/], ['RED BULL', /RED ?BULL/], ['ROCKSTAR', /ROCKSTAR/], ['PEPSI', /PEPSI/],
+      ['7 UP', /7 ?UP|SEVEN ?UP/], ['H2OH', /H2OH|H2O/], ['PASO DE LOS TOROS', /PASO DE LOS TOROS/], ['MIRINDA', /MIRINDA/],
+      ['STELLA', /STELLA/], ['QUILMES', /QUILMES/], ['1890', /1890/], ['MICHELOB', /MICHELOB/], ['ANDES', /ANDES/],
+      ['CORONA', /CORONA/], ['PATAGONIA', /PATAGONIA/], ['BRAHMA', /BRAHMA/], ['BUDWEISER', /BUDWEISER/],
+      ['BAJO CERO', /BAJO CERO/], ['GOOSE', /GOOSE/], ['TEMPLE', /TEMPLE/], ['FLYING FISH', /FLYING FISH/]
+    ];
+    function marcasDeTexto(u) {
+      const r = [];
+      for (const par of MARCAS_CV) if (par[1].test(u)) r.push(par[0]);
+      return r;
+    }
 
-    async function syncTareas(cMonth, forceRefresh) {
-      const cleanReqMonth = cMonth.replace('-fallback', '');
-      if (tareasSyncedMonth === cleanReqMonth && tareasMaster && !forceRefresh) return true;
-      try {
-        const response = await fetchConTimeout(await EmcalaAuth.conToken(`${SCRIPT_URL}?req=tareas&cMonth=${encodeURIComponent(cleanReqMonth)}`));
-        const result = await response.json();
-        if (EmcalaAuth.sesionRechazada(result, 'No tenés permisos para leer tareas')) return false;
-        if (result.status === 'success' && result.tareas) {
-          let map = {};
-          let keysCount = 0;
-          for (const clienteId in result.tareas) {
-            let cleanId = String(clienteId).replace(/^["']+|["']+$/g, '');
-            if (cleanId.length === 14 && cleanId.startsWith('18')) cleanId = cleanId.slice(8);
-            cleanId = cleanId.replace(/^0+/, '');
-            
-            map[cleanId] = new Set(result.tareas[clienteId]);
-            map[clienteId] = new Set(result.tareas[clienteId]);
-            keysCount++;
-          }
-          
-          // FALLBACK: Si no hay tareas para este mes, buscar el mes anterior (ej. arranca el mes y no subieron plana)
-          if (keysCount === 0 && !cMonth.includes('-fallback')) {
-            const [y, m] = cMonth.split('-');
-            let prevM = parseInt(m, 10) - 1;
-            let prevY = parseInt(y, 10);
-            if (prevM === 0) { prevM = 12; prevY--; }
-            const prevMonthStr = `${prevY}-${String(prevM).padStart(2, '0')}`;
-            console.warn(`No hay tareas para ${cMonth}. Haciendo fallback a ${prevMonthStr}...`);
-            // LLamada recursiva pero con flag de fallback en el mes para evitar loop infinito
-            return await syncTareas(`${prevMonthStr}-fallback`, forceRefresh);
-          }
-
-          tareasMaster = map;
-          // Guardar bajo el nombre original solicitado, aunque hayamos traído el fallback, así no repite requests
-          tareasSyncedMonth = cMonth.replace('-fallback', ''); 
-          console.log('Plana de Tareas sincronizada para', tareasSyncedMonth, ':', Object.keys(map).length, 'clientes');
-          return true;
-        }
-      } catch (e) {
-        console.error('Error al sincronizar Plana de Tareas:', e);
+    async function syncMarcas() {
+      const res = await EmcalaAuth.sbRest('rpc/planificador_skus_marcas', { method: 'POST', body: {} });
+      const filas = await res.json();
+      const map = {};
+      let n = 0;
+      for (const f of (filas || [])) {
+        const sku = normalizeSku(f.id_sku);
+        if (!sku || !f.marca) continue;
+        if (!map[f.marca]) map[f.marca] = new Set();
+        map[f.marca].add(sku);
+        n++;
       }
-      return false;
+      marcaSkus = map;
+      console.log('Marcas de los SKUs que validan (Supabase):', n, 'pares SKU-marca en', Object.keys(map).length, 'marcas');
+      return n;
+    }
+
+    // Tareas del cliente ya clasificadas: segmento (por texto, como siempre), si es NABS (BUSINESS = UNG)
+    // y qué SKUs la validan. Tarea con marca -> solo SKUs de esa marca. Tarea genérica -> cualquier SKU del segmento.
+    function construirTareasCliente(clientId, normClientId) {
+      const set = tareasMaster && (tareasMaster[clientId] || tareasMaster[normClientId]);
+      if (!set) return [];
+      const ung = tareasUng && (tareasUng[clientId] || tareasUng[normClientId]);
+      const out = [];
+      for (const t of set) {
+        const tUpper = String(t).trim().toUpperCase();
+        const meta = (tareasMeta && (tareasMeta[clientId] || tareasMeta[normClientId]) || {})[t] || {};
+        // MARCA de la plana: MULTIMARCA / NA = tarea genérica. Si no viene (plana vieja), se detecta por el texto.
+        const marcaPlana = String(meta.marca || '').trim().toUpperCase();
+        const generica = marcaPlana === 'MULTIMARCA' || marcaPlana === 'NA';
+        // "(NO INCLUYE RED BULL)": esa marca queda afuera, no es la marca de la tarea
+        let texto = tUpper, excluidas = null;
+        const mEx = tUpper.match(/NO INCLUYE ([^)\-]*)/);
+        if (mEx) { excluidas = marcasDeTexto(mEx[1]); texto = tUpper.replace(mEx[0], ''); }
+        // Siglas en la tarea, ej. "VOLUMEN LATONES (QC - BR - BUD - AO - SA)": solo valen SKUs de esas marcas.
+        // Si alguna sigla no se conoce, la tarea queda genérica (no se arriesga a excluir de más).
+        const SIGLAS = { QC: 'QUILMES', BR: 'BRAHMA', BUD: 'BUDWEISER', AO: 'ANDES', SA: 'STELLA' };
+        let marcasSiglas = [];
+        const mSig = tUpper.match(/\(([A-Z]{2,3}(?: - [A-Z]{2,3})+)\)/);
+        if (mSig) {
+          const cods = mSig[1].split(' - ');
+          if (cods.every(c => SIGLAS[c])) marcasSiglas = cods.map(c => SIGLAS[c]);
+        }
+        let marcas = [];
+        if (marcasSiglas.length) {
+          marcas = marcasSiglas;
+        } else if (!generica) {
+          marcas = marcaPlana ? marcasDeTexto(marcaPlana) : [];
+          if (!marcas.length) marcas = marcasDeTexto(texto);
+        }
+        let permitidos = null;
+        if (marcas.length && marcaSkus) {
+          permitidos = new Set();
+          for (const m of marcas) if (marcaSkus[m]) marcaSkus[m].forEach(x => permitidos.add(x));
+          if (permitidos.size === 0) permitidos = null;   // marca sin SKUs en el maestro: se trata como genérica
+        }
+        // Segmento de cerveza: SEGMENTO de la plana (VALUE, CORE, CORE+, PREMIUM, SUPER PREMIUM). Si no viene, por texto.
+        const seg = String(meta.segmento || '').trim().toUpperCase().replace(/\s*\+/g, '+').replace(/\s+/g, ' ');   // "CORE +" -> "CORE+"
+        const segConocido = ['VALUE', 'CORE', 'CORE+', 'CORE PLUS', 'PREMIUM', 'SUPER PREMIUM'].indexOf(seg) >= 0;
+        let tAbove, tCore, tValue;
+        if (segConocido) {
+          tValue = seg === 'VALUE';
+          tCore = seg === 'CORE';
+          tAbove = seg === 'CORE+' || seg === 'CORE PLUS' || seg === 'PREMIUM' || seg === 'SUPER PREMIUM';
+        } else {
+          tAbove = tUpper.includes('ANDES') || tUpper.includes('MICHELOB') || tUpper.includes('STELLA') || tUpper.includes('PATAGONIA') || tUpper.includes('CORONA') || tUpper.includes('GOOSE') || tUpper.includes('TEMPLE');
+          tCore = tUpper.includes('QUILMES') || tUpper.includes('BRAHMA') || tUpper.includes('BUDWEISER');
+          tValue = tUpper.includes('1890') || tUpper.includes('BAJO CERO');
+        }
+        // Balanced: Michelob Ultra, Stella Pure Gold y cervezas 0.0% (por marca/texto). Latones: la tarea dice LATON 710 o LATONES.
+        const tBalanced = tUpper.includes('MICHELOB') || (tUpper.includes('STELLA') && tUpper.includes('PURE GOLD')) || tUpper.includes('SIN ALCOHOL') || tUpper.includes('CERO ALCOHOL') || tUpper.includes('0.0%');
+        const tLatones = tUpper.includes('LATON');   // "LATON 710" o "VOLUMEN LATONES" (= latón 710)
+        out.push({
+          tAbove: tAbove, tCore: tCore, tValue: tValue, tBalanced: tBalanced, tLatones: tLatones,
+          tCerveza: tAbove || tCore || tValue || tBalanced || tUpper.includes('CERVEZA') || tUpper.includes('CZA'),
+          tNabs: !!(ung && ung.has(t)),
+          permitidos: permitidos, excluidas: excluidas
+        });
+      }
+      return out;
+    }
+
+    function tareaValidaSku(tk, sku) {
+      if (tk.permitidos) return tk.permitidos.has(sku);
+      if (tk.excluidas && marcaSkus) {
+        for (const m of tk.excluidas) if (marcaSkus[m] && marcaSkus[m].has(sku)) return false;
+      }
+      return true;
+    }
+
+    // Lee la plana del mes de a páginas (PostgREST devuelve hasta 1.000 filas por pedido).
+    async function syncTareas(cMonth) {
+      const PAGINA = 1000;
+      const map = {};
+      const ung = {};
+      const meta = {};
+      let total = 0;
+      for (let offset = 0; ; offset += PAGINA) {
+        const res = await EmcalaAuth.sbRest(
+          'planificador_tareas?select=cliente_id,tarea,unidad_negocio,marca,segmento' +
+          '&mes=eq.' + encodeURIComponent(cMonth) +
+          '&unidad_negocio=in.(CZA,UNG)' +
+          '&order=id.asc&limit=' + PAGINA + '&offset=' + offset
+        );
+        const filas = await res.json();
+        for (const f of filas) {
+          const id = normalizarIdCliente(f.cliente_id);
+          if (!id || !f.tarea) continue;
+          if (!map[id]) map[id] = new Set();
+          map[id].add(f.tarea);
+          if (f.marca || f.segmento) {
+            if (!meta[id]) meta[id] = {};
+            meta[id][f.tarea] = { marca: f.marca || null, segmento: f.segmento || null };
+          }
+          if (String(f.unidad_negocio || '').trim().toUpperCase() === 'UNG') {
+            if (!ung[id]) ung[id] = new Set();
+            ung[id].add(f.tarea);
+          }
+          total++;
+        }
+        if (filas.length < PAGINA) break;
+      }
+      tareasMaster = map;
+      tareasUng = ung;
+      tareasMeta = meta;
+      tareasSyncedMonth = cMonth;
+      console.log('Plana de Tareas (Supabase)', cMonth, ':', total, 'tareas en', Object.keys(map).length, 'clientes');
+      return Object.keys(map).length;
+    }
+
+    // "LUN,JUE" -> Set(1, 4). "0" o vacío -> Set vacío (cliente sin día de visita).
+    const DIAS_SEMANA = { DOM: 0, LUN: 1, MAR: 2, MIE: 3, 'MIÉ': 3, JUE: 4, VIE: 5, SAB: 6, 'SÁB': 6 };
+    function parsearDiasVisita(txt) {
+      const dias = new Set();
+      String(txt || '').toUpperCase().split(/[,\/\s\-]+/).forEach(t => {
+        const d = DIAS_SEMANA[t.substring(0, 3)];
+        if (d !== undefined) dias.add(d);
+      });
+      return dias;
+    }
+
+    // Maestro de clientes de Axum (el mismo que usa el mapa Surcala): codigo + "Dia de visita".
+    async function syncVisitas() {
+      const res = await EmcalaAuth.sbRest('zonas_surcala_base?id=eq.actual&select=csv_text');
+      const filas = await res.json();
+      const texto = filas && filas[0] && filas[0].csv_text;
+      if (!texto) return 0;
+      const lineas = texto.replace(/^﻿/, '').split(/\r?\n/);
+      const sep = lineas[0].indexOf(';') >= 0 ? ';' : ',';
+      const cab = lineas[0].split(sep).map(h => h.trim().toLowerCase());
+      const iCod = cab.indexOf('codigo');
+      let iDia = cab.indexOf('dia de visita');
+      if (iDia < 0) iDia = cab.findIndex(h => h.includes('visita') || h.includes('frecuencia'));
+      if (iCod < 0 || iDia < 0) throw new Error('El maestro de clientes no tiene las columnas "codigo" y "Dia de visita".');
+      const map = {};
+      for (let i = 1; i < lineas.length; i++) {
+        if (!lineas[i]) continue;
+        const cols = lineas[i].split(sep);
+        const id = normalizarIdCliente(cols[iCod]);
+        if (!id) continue;
+        map[id] = parsearDiasVisita(cols[iDia]);
+      }
+      visitasMaster = map;
+      console.log('Días de visita (Supabase):', Object.keys(map).length, 'clientes');
+      return Object.keys(map).length;
+    }
+
+    // ¿El cliente tenía visita el día de toma de pedido (fecha del Planificador, 'AAAA-MM-DD')?
+    function tieneVisitaEseDia(clientId, plannerDate) {
+      if (!visitasMaster) return false;
+      const dias = visitasMaster[normalizarIdCliente(clientId)];
+      if (!dias || dias.size === 0) return false;
+      const p = plannerDate.split('-');
+      const dow = new Date(parseInt(p[0], 10), parseInt(p[1], 10) - 1, parseInt(p[2], 10)).getDay();
+      return dias.has(dow);
+    }
+
+    // Carga las tres fuentes. Devuelve null si está todo bien, o el motivo para frenar la importación.
+    async function cargarDatosCV(cMonth) {
+      try {
+        const [nSkus, nTareas, nVisitas, nMarcas] = await Promise.all([syncSkus(), syncTareas(cMonth), syncVisitas(), syncMarcas()]);
+        if (!nTareas) return 'No hay plana de tareas cargada para ' + cMonth + '.\nCargala desde este mismo botón y volvé a importar las ventas.';
+        if (!nSkus) return 'No hay SKUs cargados en la nube.\nCargá el maestro de SKUs y volvé a importar las ventas.';
+        if (!nMarcas) return 'No se pudieron leer las marcas de los SKUs que validan.\nRevisá la función planificador_skus_marcas en Supabase y volvé a importar las ventas.';
+        if (!nVisitas) return 'No hay maestro de clientes con días de visita en la nube.\nCargalo desde el mapa Surcala y volvé a importar las ventas.';
+        return null;
+      } catch (e) {
+        console.error('Error leyendo datos de CV desde Supabase:', e);
+        return 'No se pudieron leer los SKUs, la plana de tareas o los días de visita de la nube.\n(' + e.message + ')\n\nProbá de nuevo en un rato.';
+      }
     }
 
     // === Datos de volumen (solo en memoria, nube como fuente única de verdad) ===
@@ -241,18 +405,15 @@
           }
         }
 
-        // UN SOLO FETCH: init_bundle trae SKUs + Tareas + Datos del día en 1 sola respuesta.
+        // init_bundle trae los datos del día y objetivos (SKUs y Tareas se leen de Supabase al importar ventas).
         // Se chequea en memoria (no localStorage — este sistema es cloud-first a propósito,
         // ver comentario al inicio del archivo) si ya tenemos SKUs cargados y Tareas del
         // mismo mes comercial, para no repedirlos en cada cambio de fecha.
         const cMonth = window.getCommercialMonthAndStart(date).month;
-        const hasSkus = Array.isArray(skuMaster) && skuMaster.length > 0;
-        const hasTareas = tareasSyncedMonth === cMonth && !!tareasMaster;
         const hasObjetivos = window._currentMonthLoaded === cMonth;
         
         const fetchUrl = await EmcalaAuth.conToken(`${SCRIPT_URL}?req=init_bundle&date=${date}&cMonth=${cMonth}&spv=ALL`)
-          + (hasSkus ? '&skipSkus=1' : '')
-          + (hasTareas ? '&skipTareas=1' : '')
+          + '&skipSkus=1&skipTareas=1'
           + (hasObjetivos ? '&skipObj=1' : '')
           + `&_t=${Date.now()}`;
         
@@ -326,22 +487,7 @@
           throw new Error('No se pudo sincronizar tras múltiples intentos');
         }
         
-        // Procesar SKUs del bundle
-        if (result.skus && result.skus.length > 0) {
-          skuMaster = result.skus;
-          console.log('SKU Master sincronizado (bundle):', skuMaster.length, 'items');
-        }
-        
-        // Procesar Tareas del bundle
-        if (result.tareas) {
-          const map = {};
-          for (const clienteId in result.tareas) {
-            map[clienteId] = new Set(result.tareas[clienteId]);
-          }
-          tareasMaster = map;
-          tareasSyncedMonth = cMonth;
-          console.log('Plana de Tareas sincronizada (bundle):', Object.keys(map).length, 'clientes');
-        }
+        // SKUs y Tareas ya no vienen del bundle del GAS: se leen de Supabase al importar ventas.
         
         // Procesar datos del día
         const cloudData = {};

@@ -6,14 +6,25 @@
 //   Clave (id_sku, desc_larga). Pares repetidos: se queda el primero.
 //   short_description es opcional y no se guarda (desc_corta se eliminó de la tabla).
 //   Al terminar bien, borra los SKUs que no vinieron en el archivo.
-// Tareas: columnas cliente_id, tarea, business, dia (AAAAMMDD).
-//   El mes sale de DIA (AAAA-MM). Si el archivo trae dos meses, se rechaza.
+// Tareas: acepta la plana CRUDA de CMQ (CSV de ~100 MB) o una ya filtrada.
+//   Columnas obligatorias: cliente_id, tarea, business, dia.
+//   Filtros (se aplican acá, no hace falta filtrar a mano):
+//     - DESC_DDC_WH = EMCALA S.R.L   (si la columna viene en el archivo)
+//     - PILAR = VALUE_CREATION       (si la columna viene en el archivo)
+//     - BUSINESS solo CZA o UNG      (siempre)
+//     - CLIENTE_ID de 14 dígitos debe empezar con 181652; si no, se descarta.
+//   El archivo se recorre línea por línea: no se arma la tabla completa en memoria.
+//   El mes sale de DIA (AAAAMMDD, AAAA-MM-DD o DD/MM/AAAA). Si trae dos meses, se rechaza.
 //   Al terminar bien, borra del mes las tareas que no vinieron en el archivo.
 //
 // Si una carga falla a la mitad, no se borra nada: se puede repetir.
 // =====================================================================
 (function () {
   const BATCH = 2000;
+  const BUSINESS_OK = ['CZA', 'UNG'];   // Solo Cerveza y NABS cuentan para el CV
+  const DDC_OK = 'EMCALA S.R.L';  // se compara sin puntos finales ni espacios de más
+  const PILAR_OK = 'VALUE_CREATION';
+  const PREFIJO_CLIENTE = '181652';
   const PARALELO = 2;
   const REINTENTOS = 4;
 
@@ -51,11 +62,69 @@
     return out;
   }
 
+  function detectarSeparador(primera) {
+    if (primera.indexOf('\t') >= 0) return '\t';
+    return primera.indexOf(';') >= 0 ? ';' : ',';
+  }
+
+  // Recorre el CSV línea por línea sin armar un array con todas las filas
+  // (la plana cruda pesa ~100 MB). cb(cols) se llama por cada fila de datos.
+  function recorrerCSV(texto, cb) {
+    const limpio = String(texto || '');
+    let inicio = limpio.charCodeAt(0) === 0xFEFF ? 1 : 0;
+    let fin = limpio.indexOf('\n', inicio);
+    if (fin < 0) fin = limpio.length;
+    const primera = limpio.slice(inicio, fin).replace(/\r$/, '');
+    const sep = detectarSeparador(primera);
+    const headers = parsearLinea(primera, sep).map(h => h.trim().toLowerCase());
+    let pos = fin + 1;
+    return {
+      headers: headers,
+      recorrer: function () {
+        while (pos < limpio.length) {
+          let f = limpio.indexOf('\n', pos);
+          if (f < 0) f = limpio.length;
+          const linea = limpio.slice(pos, f).replace(/\r$/, '');
+          pos = f + 1;
+          if (!linea.trim()) continue;
+          cb(parsearLinea(linea, sep));
+        }
+      }
+    };
+  }
+
+  // DIA -> 'AAAA-MM'. Acepta AAAAMMDD, AAAA-MM-DD y DD/MM/AAAA.
+  function mesDeDia(dia) {
+    let m = /^(\d{4})(\d{2})(\d{2})$/.exec(dia);
+    if (m) return m[1] + '-' + m[2];
+    m = /^(\d{4})-(\d{2})-(\d{2})/.exec(dia);
+    if (m) return m[1] + '-' + m[2];
+    m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(dia);
+    if (m) return m[3] + '-' + String(m[2]).padStart(2, '0');
+    return null;
+  }
+
+  // CLIENTE_ID de la plana: 14 dígitos con prefijo 181652 -> número sin prefijo ni ceros.
+  // Si ya viene normalizado (corto), se deja. Si es de 14 dígitos y no tiene el prefijo, se descarta.
+  function normDdc(v) {
+    return String(v || '').toUpperCase().replace(/\s+/g, ' ').trim().replace(/\.+$/, '');
+  }
+
+  function clienteDePlana(raw) {
+    const s = String(raw || '').replace(/"/g, '').trim();
+    if (!/^\d+$/.test(s)) return '';
+    if (s.length === 14) {
+      if (s.indexOf(PREFIJO_CLIENTE) !== 0) return '';
+      return s.slice(8).replace(/^0+/, '');
+    }
+    return s.replace(/^0+/, '');
+  }
+
   function parsearCSV(texto) {
     const limpio = String(texto || '').replace(/^﻿/, '');
     const lineas = limpio.split(/\r?\n/);
     const primera = lineas[0] || '';
-    const sep = primera.indexOf(';') >= 0 ? ';' : ',';
+    const sep = detectarSeparador(primera);
     const headers = parsearLinea(primera, sep).map(h => h.trim().toLowerCase());
     const filas = [];
     for (let i = 1; i < lineas.length; i++) {
@@ -146,34 +215,55 @@
   }
 
   async function cargarTareas(texto, inicio, onProgress) {
-    const { headers, filas } = parsearCSV(texto);
+    const csv = recorrerCSV(texto, function (f) { procesar(f); });
+    const headers = csv.headers;
     const iCli = columna(headers, 'cliente_id');
     const iTarea = columna(headers, 'tarea');
     const iBiz = columna(headers, 'business');
     const iDia = columna(headers, 'dia');
+    const iDdc = headers.indexOf('desc_ddc_wh');   // opcionales: solo vienen en la plana cruda
+    const iPilar = headers.indexOf('pilar');
+    const iMarca = headers.indexOf('marca');       // opcionales: MARCA y SEGMENTO de la plana (si no vienen, quedan vacíos)
+    const iSegmento = headers.indexOf('segmento');
 
     const meses = new Set();
     const vistos = new Set();
     const datos = [];
-    for (const f of filas) {
-      const dia = (f[iDia] || '').trim();
-      if (!/^\d{8}$/.test(dia)) throw new Error('Fecha inválida en la columna DIA: "' + dia + '"');
-      const mes = dia.slice(0, 4) + '-' + dia.slice(4, 6);
-      const cli = normalizarCliente(f[iCli]);
+    const descartes = { ddc: 0, pilar: 0, business: 0, cliente: 0 };
+    let leidas = 0;
+
+    function procesar(f) {
+      leidas++;
+      if (iDdc >= 0 && normDdc(f[iDdc]) !== normDdc(DDC_OK)) { descartes.ddc++; return; }
+      if (iPilar >= 0 && (f[iPilar] || '').trim().toUpperCase() !== PILAR_OK) { descartes.pilar++; return; }
+      const biz = (f[iBiz] || '').trim().toUpperCase();
+      if (BUSINESS_OK.indexOf(biz) < 0) { descartes.business++; return; }
+      const cli = clienteDePlana(f[iCli]);
+      if (!cli) { descartes.cliente++; return; }
       const tarea = (f[iTarea] || '').trim();
-      if (!cli || !tarea) continue;
+      if (!tarea) return;
+      const dia = (f[iDia] || '').trim();
+      const mes = mesDeDia(dia);
+      if (!mes) throw new Error('Fecha inválida en la columna DIA: "' + dia + '"');
       meses.add(mes);
       const clave = mes + '\u0001' + cli + '\u0001' + tarea;
-      if (vistos.has(clave)) continue;
+      if (vistos.has(clave)) return;
       vistos.add(clave);
       datos.push({
         mes: mes,
         cliente_id: cli,
-        unidad_negocio: (f[iBiz] || '').trim() || 'NA',
+        unidad_negocio: biz,
         tarea: tarea,
+        marca: iMarca >= 0 ? ((f[iMarca] || '').trim().toUpperCase() || null) : null,
+        segmento: iSegmento >= 0 ? ((f[iSegmento] || '').trim().toUpperCase() || null) : null,
         updated_at: inicio
       });
     }
+
+    if (onProgress) onProgress('Filtrando plana...');
+    csv.recorrer();
+    if (iMarca < 0 || iSegmento < 0) console.warn('La plana no trae columna MARCA y/o SEGMENTO: el CV usará el texto de la tarea.');
+    console.log('Plana de tareas: filas leídas', leidas, '· tareas únicas', datos.length, '· descartadas', descartes);
     if (datos.length === 0) throw new Error('No hay tareas válidas en el archivo.');
     if (meses.size > 1) {
       throw new Error('El archivo tiene fechas de más de un mes (' + Array.from(meses).join(', ') + '). Separalo por mes y subilo de a uno.');
@@ -194,7 +284,7 @@
       { method: 'DELETE', prefer: 'return=minimal' }
     );
 
-    return { mes: mes, tareas: datos.length };
+    return { mes: mes, tareas: datos.length, clientes: new Set(datos.map(d => d.cliente_id)).size, filasLeidas: leidas };
   }
 
   // Punto de entrada. opts: { skus, tareas, onProgress }
