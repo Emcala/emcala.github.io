@@ -503,9 +503,10 @@
             const esSkusNube = headers.includes('sku_id') && headers.includes('full_description');
             const esTareasNube = headers.includes('cliente_id') && headers.includes('tarea') && headers.includes('dia');
             if (esSkusNube || esTareasNube) {
+              let resumen = null;
               try {
                 btnImportAuto.innerHTML = '⏳ Subiendo a la nube...';
-                const resumen = await CargaSupabase.cargarArchivo(evt.target.result, {
+                resumen = await CargaSupabase.cargarArchivo(evt.target.result, {
                   skus: esSkusNube,
                   tareas: esTareasNube,
                   onProgress: (t) => { btnImportAuto.innerHTML = '⏳ ' + t; }
