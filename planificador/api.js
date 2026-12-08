@@ -9,6 +9,7 @@
     let tareasMaster = null;        // { clienteId: Set(tarea) }
     let tareasUng = null;           // { clienteId: Set(tarea) } solo tareas con BUSINESS = UNG (CV NABS único)
     let tareasMeta = null;          // { clienteId: { tarea: {marca, segmento} } } tal como vienen en la plana
+    let skusPorTarea = null;        // { claveTarea: Set(sku normalizado) } SKUs que validan cada tarea (RPC planificador_skus_tarea)
     let marcaSkus = null;           // { MARCA: Set(sku normalizado) } marcas sacadas de los SKUs que validan (RPC planificador_skus_marcas)
     let tareasSyncedMonth = null;
     let visitasMaster = null;       // { clienteId: Set(díaSemana 0-6) }  (1 = lunes ... 6 = sábado)
@@ -42,6 +43,31 @@
       const r = [];
       for (const par of MARCAS_CV) if (par[1].test(u)) r.push(par[0]);
       return r;
+    }
+
+    // Clave para enlazar la tarea de la plana con la descripción de la base de SKUs. Ignora lo que cambia por cliente
+    // o por formato: *BONUS*, "CNC - ON-", lo que va entre paréntesis y "0.12 HL". MISMA REGLA que planificador_skus_tarea() en SQL.
+    function claveTarea(s) {
+      return String(s || '').toUpperCase()
+        .replace(/\*BONUS\*/g, '').replace(/CNC - ON-/g, '').replace(/\(.*?\)/g, '')
+        .replace(/[0-9.]+ HL/g, '').replace(/\s+/g, ' ').trim();
+    }
+
+    async function syncSkusTarea() {
+      const res = await EmcalaAuth.sbRest('rpc/planificador_skus_tarea', { method: 'POST', body: {} });
+      const filas = await res.json();
+      const map = {};
+      let n = 0;
+      for (const f of (filas || [])) {
+        const sku = normalizeSku(f.id_sku);
+        if (!sku || !f.clave) continue;
+        if (!map[f.clave]) map[f.clave] = new Set();
+        map[f.clave].add(sku);
+        n++;
+      }
+      skusPorTarea = map;
+      console.log('SKUs por tarea (Supabase):', n, 'pares en', Object.keys(map).length, 'tareas');
+      return n;
     }
 
     async function syncMarcas() {
@@ -95,7 +121,10 @@
           if (!marcas.length) marcas = marcasDeTexto(texto);
         }
         let permitidos = null;
-        if (marcas.length && marcaSkus) {
+        const enlazados = skusPorTarea && skusPorTarea[claveTarea(t)];
+        if (enlazados && enlazados.size) {
+          permitidos = enlazados;   // la tarea está en la base de SKUs: valen exactamente sus SKUs
+        } else if (marcas.length && marcaSkus) {   // si no está, se valida por marca
           permitidos = new Set();
           for (const m of marcas) if (marcaSkus[m]) marcaSkus[m].forEach(x => permitidos.add(x));
           if (permitidos.size === 0) permitidos = null;   // marca sin SKUs en el maestro: se trata como genérica
@@ -224,7 +253,8 @@
     // Carga las tres fuentes. Devuelve null si está todo bien, o el motivo para frenar la importación.
     async function cargarDatosCV(cMonth) {
       try {
-        const [nSkus, nTareas, nVisitas, nMarcas] = await Promise.all([syncSkus(), syncTareas(cMonth), syncVisitas(), syncMarcas()]);
+        const [nSkus, nTareas, nVisitas, nMarcas, nEnlaces] = await Promise.all([syncSkus(), syncTareas(cMonth), syncVisitas(), syncMarcas(), syncSkusTarea()]);
+        if (!nEnlaces) console.warn('La base de SKUs no trae tareas enlazables: se valida solo por marca.');
         if (!nTareas) return 'No hay plana de tareas cargada para ' + cMonth + '.\nCargala desde este mismo botón y volvé a importar las ventas.';
         if (!nSkus) return 'No hay SKUs cargados en la nube.\nCargá el maestro de SKUs y volvé a importar las ventas.';
         if (!nMarcas) return 'No se pudieron leer las marcas de los SKUs que validan.\nRevisá la función planificador_skus_marcas en Supabase y volvé a importar las ventas.';
