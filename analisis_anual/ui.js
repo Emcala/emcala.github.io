@@ -1055,9 +1055,15 @@ function getCalibre(cal) {
 const SEG_CV = new Set(['BRAHMA', 'QUILMES', 'BUDWEISER', '1890']);
 const SEG_AC = new Set(['ANDES', 'MICHELOB', 'STELLA', 'CORONA', 'PATAGONIA']);
 
+// Stella Pure Gold: "STELLA ARTOIS PURE GOLD ..." y "STELLA PURE GOLD ..."
+function isStellaPG(r) {
+  return getMarca(r.prod2) === 'STELLA' && r.prod2.includes('PURE GOLD');
+}
+
 function isBC(r) {
   const m = getMarca(r.prod2);
   if (m === 'MICHELOB') return true;
+  if (isStellaPG(r)) return true;
   if (r.prod2 && (r.prod2.includes('0.0%') || r.prod2.includes('0.0 '))) return true;
   return false;
 }
@@ -1066,6 +1072,7 @@ function isBC(r) {
 function getBCLabel(r) {
   const m = getMarca(r.prod2);
   if (m === 'MICHELOB') return 'Michelob';
+  if (isStellaPG(r)) return 'Stella Pure Gold';
   if (r.prod2 && (r.prod2.includes('0.0%') || r.prod2.includes('0.0 '))) {
     const labels = { 'CORONA': 'Corona 0.0', 'QUILMES': 'Quilmes 0.0', 'STELLA': 'Stella 0.0', 'ANDES': 'Andes 0.0', 'BUDWEISER': 'Bud 0.0' };
     return labels[m] || (m + ' 0.0');
@@ -1075,6 +1082,7 @@ function getBCLabel(r) {
 
 const BC_COLORS = {
   'Michelob': '#6366f1',
+  'Stella Pure Gold': '#d4a017',
   'Corona 0.0': '#fb923c',
   'Quilmes 0.0': '#94a3b8',
   'Stella 0.0': '#34d399',
