@@ -662,7 +662,7 @@ function render1() {
   makeMonthly('c1-ccc', d25c, d26c, col);
   makeMonthly('c1-bd', d25b, d26b, col);
   makeYTD('c1-ytd-hl', d25v, d26v, m26, col);
-  makeCNC('c1-cnc', d26c, m26, col, 1);
+  makeCNC('c1-cnc', d26c, m26, col, 1, { d25: d25c });
   makeYTD('c1-ytd-bd', d25b, d26b, m26, col);
   // ── HL Comparativa con objetivo de la selección (Cerveza: Foco I · UNG: Foco II) ──
   // Se cachea el detalle por promotor del mes; la suma depende de la selección actual.
