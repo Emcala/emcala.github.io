@@ -1073,21 +1073,15 @@ function getBCLabel(r) {
   const m = getMarca(r.prod2);
   if (m === 'MICHELOB') return 'Michelob';
   if (isStellaPG(r)) return 'Stella Pure Gold';
-  if (r.prod2 && (r.prod2.includes('0.0%') || r.prod2.includes('0.0 '))) {
-    const labels = { 'CORONA': 'Corona 0.0', 'QUILMES': 'Quilmes 0.0', 'STELLA': 'Stella 0.0', 'ANDES': 'Andes 0.0', 'BUDWEISER': 'Bud 0.0' };
-    return labels[m] || (m + ' 0.0');
-  }
+  // Todas las 0.0 (Quilmes, Corona, Stella...) van juntas
+  if (r.prod2 && (r.prod2.includes('0.0%') || r.prod2.includes('0.0 '))) return 'CMQ 0.0%';
   return m;
 }
 
 const BC_COLORS = {
   'Michelob': '#6366f1',
   'Stella Pure Gold': '#d4a017',
-  'Corona 0.0': '#fb923c',
-  'Quilmes 0.0': '#94a3b8',
-  'Stella 0.0': '#34d399',
-  'Andes 0.0': '#a16207',
-  'Bud 0.0': '#fcd34d'
+  'CMQ 0.0%': '#34d399'
 };
 
 const BRAND_COLORS = {
