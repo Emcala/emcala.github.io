@@ -25,14 +25,14 @@ function makeMonthly(id, d25, d26, col26) {
   const maxV = Math.max(...v25, ...v26) || 1;
 
   // Sólo en los gráficos de Volumen HL: encima del % contra el mismo mes del año anterior
-  // va "VAR" = variación contra el mes anterior (enero se compara con diciembre del año anterior).
+  // va "VAR" = variación contra el mes anterior (enero no lleva VAR: es el inicio del año).
   const conVar = /-hl$/.test(id);
   const fmtP = p => (p >= 0 ? '+' : '') + p.toFixed(0) + '%';
   const colP = p => p >= 0 ? '#15803d' : '#dc2626';
   const ghostData = v26.map((val, i) => {
     if (!val) return { value: val, label: { show: false } };
     const pYoY = v25[i] ? (val - v25[i]) / v25[i] * 100 : null;
-    const prev = i > 0 ? v26[i - 1] : v25[11];
+    const prev = i > 0 ? v26[i - 1] : 0;
     const pVar = (conVar && prev) ? (val - prev) / prev * 100 : null;
     if (pYoY === null && pVar === null) return { value: val, label: { show: false } };
     const partes = [];
