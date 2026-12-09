@@ -24,14 +24,30 @@ function makeMonthly(id, d25, d26, col26) {
   const v26 = MESES.map(m => Math.round(d26[m]) || 0);
   const maxV = Math.max(...v25, ...v26) || 1;
 
+  // Sólo en los gráficos de Volumen HL: encima del % contra el mismo mes del año anterior
+  // va "VAR" = variación contra el mes anterior (enero se compara con diciembre del año anterior).
+  const conVar = /-hl$/.test(id);
+  const fmtP = p => (p >= 0 ? '+' : '') + p.toFixed(0) + '%';
+  const colP = p => p >= 0 ? '#15803d' : '#dc2626';
   const ghostData = v26.map((val, i) => {
-    if (!v25[i] || !val) return { value: val, label: { show: false } };
-    const p = (val - v25[i]) / v25[i] * 100;
+    if (!val) return { value: val, label: { show: false } };
+    const pYoY = v25[i] ? (val - v25[i]) / v25[i] * 100 : null;
+    const prev = i > 0 ? v26[i - 1] : v25[11];
+    const pVar = (conVar && prev) ? (val - prev) / prev * 100 : null;
+    if (pYoY === null && pVar === null) return { value: val, label: { show: false } };
+    const partes = [];
+    if (pVar !== null) partes.push(`{${pVar >= 0 ? 'vs' : 'vb'}|VAR ${fmtP(pVar)}}`);
+    if (pYoY !== null) partes.push(`{${pYoY >= 0 ? 'ys' : 'yb'}|${fmtP(pYoY)}}`);
+    const base = { fontWeight: 'bold', fontFamily: 'Barlow Condensed', lineHeight: rf(17), align: 'center' };
     return { value: val, label: {
-      show: true, position: 'top',
-      color: p >= 0 ? '#15803d' : '#dc2626',
-      fontSize: rf(14), fontWeight: 'bold', fontFamily: 'Barlow Condensed',
-      formatter: () => (p >= 0 ? '+' : '') + p.toFixed(0) + '%'
+      show: true, position: 'top', fontSize: rf(14), ...base,
+      formatter: () => partes.join('\n'),
+      rich: {
+        vs: { ...base, fontSize: rf(12), color: colP(1) },
+        vb: { ...base, fontSize: rf(12), color: colP(-1) },
+        ys: { ...base, fontSize: rf(14), color: colP(1) },
+        yb: { ...base, fontSize: rf(14), color: colP(-1) }
+      }
     }};
   });
 
@@ -43,7 +59,7 @@ function makeMonthly(id, d25, d26, col26) {
         axisLabel:{color:'#475569', fontSize:rf(13), fontFamily:'Barlow Condensed', fontWeight:'bold'} },
       { type:'category', data:LABS, show:false }
     ],
-    yAxis: { type:'value', show:false, min:0, max:maxV*1.18 },
+    yAxis: { type:'value', show:false, min:0, max:maxV*(conVar ? 1.32 : 1.18) },
     series: [
       { name:'2025', type:'bar', barGap:'5%', barCategoryGap:'15%', xAxisIndex:0, data:v25, barMaxWidth:75,
         itemStyle:{color:'rgba(37,99,235,0.75)', borderColor:'rgba(29,78,216,0.95)', borderWidth:1, borderRadius:[2,2,0,0]},
