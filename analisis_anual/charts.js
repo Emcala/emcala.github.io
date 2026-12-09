@@ -282,24 +282,10 @@ function makeYTD(id, d25, d26, meses26, col26) {
 // ═══════════════════════════════════════════════════════════════
 // CHART: CCC vs CNC vs CARTERA
 // ═══════════════════════════════════════════════════════════════
-// opts.d25: CCC 2025 por mes. Si viene, se muestra la diferencia de CCC contra el mes anterior
-// (para Enero se compara con Diciembre 2025).
-function makeCNC(id, d26, meses26, col26, pg, opts) {
+function makeCNC(id, d26, meses26, col26, pg) {
   const chart = getEC(id);
   const last  = meses26[meses26.length-1] || MESES[0];
   const ccc   = Math.round(d26[last]) || 0;
-  let difTxt = '';
-  if (opts && opts.d25) {
-    const iL = MESES.indexOf(last);
-    const prevM = iL > 0 ? MESES[iL - 1] : 'Diciembre';
-    const prevV = Math.round((iL > 0 ? d26[prevM] : opts.d25[prevM]) || 0);
-    if (prevV > 0) {
-      const dif = ccc - prevV;
-      const st = dif > 0 ? 'up' : dif < 0 ? 'dn' : 'eq';
-      const sig = dif > 0 ? '+' : dif < 0 ? '−' : '';
-      difTxt = `{${st}|${sig}${fmtN(Math.abs(dif))} vs ${prevM.slice(0,3)}}`;
-    }
-  }
   const cart  = getCartera(pg);
   const cnc   = Math.max(cart - ccc, 0);
   const maxV  = Math.max(cart, ccc, cnc, 1);
@@ -308,7 +294,7 @@ function makeCNC(id, d26, meses26, col26, pg, opts) {
 
   chart.setOption({
     animation:false,
-    grid:{top:difTxt ? 30 : 15, bottom:rf(28), left:2, right:2, containLabel:false},
+    grid:{top:15, bottom:rf(28), left:2, right:2, containLabel:false},
     xAxis:{type:'category', data:['Cartera','CCC','CNC'], axisLine:{lineStyle:{color:'rgba(0,0,0,0.1)'}}, axisTick:{show:false},
       axisLabel:{color:'#475569', fontSize: 14, fontFamily:'Barlow Condensed', fontWeight:'bold', interval:0}},
     yAxis:{type:'value', show:false, min:0, max:maxV*1.12},
@@ -326,13 +312,7 @@ function makeCNC(id, d26, meses26, col26, pg, opts) {
         data:[
           {value:cart, itemStyle:{color:'transparent', borderColor:'transparent'}, label:{show:false}},
           {value:ccc,  itemStyle:{color:'transparent', borderColor:'transparent'},
-           label:{show:true, position:'top', color:'#15803d', fontSize: rf(12), fontWeight:'bold', fontFamily:'Barlow Condensed',
-             formatter:()=> difTxt ? difTxt + '\n' + '▲ '+pCCC.toFixed(1)+'%' : '▲ '+pCCC.toFixed(1)+'%',
-             rich:{
-               up:{color:'#15803d', fontSize:rf(12), fontWeight:'bold', fontFamily:'Barlow Condensed'},
-               dn:{color:'#dc2626', fontSize:rf(12), fontWeight:'bold', fontFamily:'Barlow Condensed'},
-               eq:{color:'#475569', fontSize:rf(12), fontWeight:'bold', fontFamily:'Barlow Condensed'}
-             }}},
+           label:{show:true, position:'top', color:'#15803d', fontSize: rf(12), fontWeight:'bold', fontFamily:'Barlow Condensed', formatter:()=>'▲ '+pCCC.toFixed(1)+'%'}},
           {value:cnc,  itemStyle:{color:'transparent', borderColor:'transparent'},
            label:{show:true, position:'top', color:'#dc2626', fontSize: rf(12), fontWeight:'bold', fontFamily:'Barlow Condensed', formatter:()=>'▼ '+pCNC.toFixed(1)+'%'}}
         ] }
