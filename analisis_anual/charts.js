@@ -24,32 +24,41 @@ function makeMonthly(id, d25, d26, col26) {
   const v26 = MESES.map(m => Math.round(d26[m]) || 0);
   const maxV = Math.max(...v25, ...v26) || 1;
 
-  // Sólo en los gráficos de Volumen HL: encima del % contra el mismo mes del año anterior
-  // va "VAR" = variación contra el mes anterior (enero no lleva VAR: es el inicio del año).
-  const conVar = /-hl$/.test(id);
-  const fmtP = p => (p >= 0 ? '+' : '') + p.toFixed(0) + '%';
-  const colP = p => p >= 0 ? '#15803d' : '#dc2626';
+  // % contra el mismo mes del año anterior, arriba de cada barra 2026
   const ghostData = v26.map((val, i) => {
-    if (!val) return { value: val, label: { show: false } };
-    const pYoY = v25[i] ? (val - v25[i]) / v25[i] * 100 : null;
-    const prev = i > 0 ? v26[i - 1] : 0;
-    const pVar = (conVar && prev) ? (val - prev) / prev * 100 : null;
-    if (pYoY === null && pVar === null) return { value: val, label: { show: false } };
-    const partes = [];
-    if (pVar !== null) partes.push(`{${pVar >= 0 ? 'vs' : 'vb'}|VAR ${fmtP(pVar)}}`);
-    if (pYoY !== null) partes.push(`{${pYoY >= 0 ? 'ys' : 'yb'}|${fmtP(pYoY)}}`);
-    const base = { fontWeight: 'bold', fontFamily: 'Barlow Condensed', lineHeight: rf(17), align: 'center' };
+    if (!v25[i] || !val) return { value: val, label: { show: false } };
+    const p = (val - v25[i]) / v25[i] * 100;
     return { value: val, label: {
-      show: true, position: 'top', fontSize: rf(14), ...base,
-      formatter: () => partes.join('\n'),
-      rich: {
-        vs: { ...base, fontSize: rf(12), color: colP(1) },
-        vb: { ...base, fontSize: rf(12), color: colP(-1) },
-        ys: { ...base, fontSize: rf(14), color: colP(1) },
-        yb: { ...base, fontSize: rf(14), color: colP(-1) }
-      }
+      show: true, position: 'top',
+      color: p >= 0 ? '#15803d' : '#dc2626',
+      fontSize: rf(14), fontWeight: 'bold', fontFamily: 'Barlow Condensed',
+      formatter: () => (p >= 0 ? '+' : '') + p.toFixed(0) + '%'
     }};
   });
+
+  // Sólo Volumen HL de la pestaña Mensual: línea fina con la VAR contra el mes anterior,
+  // en una franja propia arriba de los % (enero no lleva VAR: es el inicio del año).
+  const conLinea = id === 'c1-hl';
+  const varM = v26.map((val, i) => (conLinea && i > 0 && val && v26[i - 1])
+    ? Math.round((val - v26[i - 1]) / v26[i - 1] * 100) : null);
+  const varOk = varM.filter(v => v !== null);
+  const hayLinea = varOk.length > 0;
+  // Eje propio de la línea: el mínimo de VAR cae al 80% del alto y el máximo al 92%
+  let lnMin = 0, lnMax = 1;
+  if (hayLinea) {
+    const vMin = Math.min(...varOk), vMax = Math.max(...varOk);
+    const r = vMax > vMin ? (vMax - vMin) / 0.12 : 100;
+    lnMin = vMin - 0.80 * r;
+    lnMax = lnMin + r;
+  }
+  const serieLinea = hayLinea ? [{
+    name: 'VAR', type: 'line', xAxisIndex: 0, yAxisIndex: 1, data: varM,
+    connectNulls: false, symbol: 'circle', symbolSize: 4, silent: true,
+    lineStyle: { width: 1.5, color: '#64748b' }, itemStyle: { color: '#64748b' },
+    label: { show: true, position: 'top', distance: 3, color: '#475569',
+      fontSize: rf(11), fontWeight: 'bold', fontFamily: 'Barlow Condensed',
+      formatter: p => p.value == null ? '' : 'VAR ' + (p.value >= 0 ? '+' : '') + p.value + '%' }
+  }] : [];
 
   chart.setOption({
     animation: false, graphic: [],
@@ -59,7 +68,10 @@ function makeMonthly(id, d25, d26, col26) {
         axisLabel:{color:'#475569', fontSize:rf(13), fontFamily:'Barlow Condensed', fontWeight:'bold'} },
       { type:'category', data:LABS, show:false }
     ],
-    yAxis: { type:'value', show:false, min:0, max:maxV*(conVar ? 1.32 : 1.18) },
+    yAxis: [
+      { type:'value', show:false, min:0, max:maxV*(hayLinea ? 1.55 : 1.18) },
+      { type:'value', show:false, min:lnMin, max:lnMax }
+    ],
     series: [
       { name:'2025', type:'bar', barGap:'5%', barCategoryGap:'15%', xAxisIndex:0, data:v25, barMaxWidth:75,
         itemStyle:{color:'rgba(37,99,235,0.75)', borderColor:'rgba(29,78,216,0.95)', borderWidth:1, borderRadius:[2,2,0,0]},
@@ -70,7 +82,8 @@ function makeMonthly(id, d25, d26, col26) {
       { name:'2025_g', type:'bar', barGap:'5%', barCategoryGap:'15%', xAxisIndex:1, data:v25, barMaxWidth:75,
         itemStyle:{color:'transparent', borderColor:'transparent'}, label:{show:false} },
       { name:'2026_g', type:'bar', xAxisIndex:1, data:ghostData, barMaxWidth:75,
-        itemStyle:{color:'transparent', borderColor:'transparent'} }
+        itemStyle:{color:'transparent', borderColor:'transparent'} },
+      ...serieLinea
     ],
     tooltip: { show:false }
   });

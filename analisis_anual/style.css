@@ -135,6 +135,10 @@ body{background:var(--bg);color:var(--txt);font-family:'Roboto',sans-serif;heigh
 .kpi-lbl{font-size:clamp(8px,0.55vw,11px);color:#ffffff;font-weight:700;letter-spacing:1px;text-transform:uppercase;}
 .kpi-val{font-family:'Barlow Condensed',sans-serif;font-weight:800;font-size:clamp(18px,1.6vw,28px);line-height:1.2;color:#fff;}
 .kpi-d{font-size:clamp(9px,0.6vw,12px);font-weight:700;display:inline-block;margin-top:2px;padding:2px 6px;border-radius:4px;background:var(--surf2);}
+/* Pestaña Mensual: el % vs AA va al lado del número para que la tarjeta sea más baja */
+#kpi1 .kpi{display:grid;grid-template-columns:auto 1fr;align-items:center;column-gap:8px;}
+#kpi1 .kpi-lbl{grid-column:1/-1;}
+#kpi1 .kpi-d{margin-top:0;justify-self:start;white-space:nowrap;}
 .up{color:var(--green);} .dn{color:var(--red);}
 
 /* DASH BODY */
