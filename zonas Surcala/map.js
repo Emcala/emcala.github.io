@@ -139,11 +139,25 @@ const MapManager = {
         this.map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
         this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
 
+        // Mi ubicación: el punto azul de MapLibre es un elemento HTML que queda encima de todo
+        // y tapa el cliente cuando el supervisor está parado en el local. Lo dibujamos nosotros
+        // como capa del mapa, debajo de los clientes (ver drawMiUbicacion).
         const geolocate = new maplibregl.GeolocateControl({
             positionOptions: { enableHighAccuracy: true },
-            trackUserLocation: true
+            trackUserLocation: true,
+            showUserLocation: false
         });
         this.map.addControl(geolocate, 'bottom-right');
+        geolocate.on('geolocate', (pos) => {
+            if (!pos || !pos.coords) return;
+            this._miUbicacion = {
+                lng: pos.coords.longitude,
+                lat: pos.coords.latitude,
+                precision: pos.coords.accuracy || 0
+            };
+            this.drawMiUbicacion();
+        });
+        this.map.on('zoom', () => this.updateMiUbicacionPrecision());
 
         this.map.on('load', () => {
             this.isLoaded = true;
@@ -772,6 +786,74 @@ const MapManager = {
         this.map.getContainer().appendChild(container);
     },
 
+    // Dibuja la posición del usuario como capas del mapa, siempre debajo de los clientes,
+    // para que el punto del cliente quede arriba y se pueda tocar.
+    drawMiUbicacion() {
+        if (!this.map || !this.isLoaded || !this._miUbicacion) return;
+        const u = this._miUbicacion;
+        const data = {
+            type: 'FeatureCollection',
+            features: [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [u.lng, u.lat] } }]
+        };
+        const src = this.map.getSource('mi-ubicacion');
+        if (src) {
+            src.setData(data);
+        } else {
+            this.map.addSource('mi-ubicacion', { type: 'geojson', data });
+        }
+        if (!this.map.getLayer('mi-ubicacion-precision')) {
+            this.map.addLayer({
+                id: 'mi-ubicacion-precision',
+                type: 'circle',
+                source: 'mi-ubicacion',
+                paint: {
+                    'circle-radius': 0,
+                    'circle-color': '#1da1f2',
+                    'circle-opacity': 0.15,
+                    'circle-stroke-color': '#1da1f2',
+                    'circle-stroke-width': 1,
+                    'circle-stroke-opacity': 0.4
+                }
+            });
+        }
+        if (!this.map.getLayer('mi-ubicacion-punto')) {
+            this.map.addLayer({
+                id: 'mi-ubicacion-punto',
+                type: 'circle',
+                source: 'mi-ubicacion',
+                paint: {
+                    'circle-radius': 7,
+                    'circle-color': '#1da1f2',
+                    'circle-stroke-color': '#ffffff',
+                    'circle-stroke-width': 2
+                }
+            });
+        }
+        this.bajarMiUbicacion();
+        this.updateMiUbicacionPrecision();
+    },
+
+    // Deja las capas de mi ubicación debajo de todas las capas propias (zonas, clientes, potenciales)
+    bajarMiUbicacion() {
+        if (!this.map || !this.map.getLayer('mi-ubicacion-punto')) return;
+        const propias = ['promoter-zones-fill', 'promoter-zones-line', 'custom-zones-fill', 'custom-zones-line',
+            'clients-points', 'clients-heladeras', 'noclientes-points', 'noclientes-alerta'];
+        const capas = this.map.getStyle().layers.map(l => l.id);
+        const primera = capas.find(id => propias.indexOf(id) > -1);
+        if (!primera) return;
+        this.map.moveLayer('mi-ubicacion-punto', primera);
+        this.map.moveLayer('mi-ubicacion-precision', 'mi-ubicacion-punto');
+    },
+
+    // Radio del círculo de precisión en píxeles según el zoom (la precisión viene en metros)
+    updateMiUbicacionPrecision() {
+        if (!this.map || !this._miUbicacion || !this.map.getLayer('mi-ubicacion-precision')) return;
+        const u = this._miUbicacion;
+        const metrosPorPixel = 78271.517 * Math.cos(u.lat * Math.PI / 180) / Math.pow(2, this.map.getZoom());
+        const radio = Math.min(u.precision / metrosPorPixel, 400);
+        this.map.setPaintProperty('mi-ubicacion-precision', 'circle-radius', radio > 7 ? radio : 0);
+    },
+
     clearAll() {
         if (!this.map || !this.isLoaded) return;
         const layers = ['clients-heladeras', 'clients-points', 'noclientes-alerta', 'noclientes-points', 'promoter-zones-line', 'promoter-zones-fill', 'custom-zones-line', 'custom-zones-fill'];
@@ -887,6 +969,9 @@ const MapManager = {
         // renderAll recrea las capas sin filtro: reaplicar el filtro del panel izquierdo
         // para que nunca aparezca el total de clientes tras un re-render
         if (window.UI) UI.applyClientFilters();
+
+        // Mi ubicación vuelve a quedar debajo de las capas recién creadas
+        this.drawMiUbicacion();
     },
 
     // ── Capa Venta ─────────────────────────────────────────────
