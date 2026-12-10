@@ -150,12 +150,34 @@
       // espacio muerto en la base). Después se borran los que no vinieron en este archivo.
       // Si algo falla a mitad, lo anterior no se pierde.
       const filas = maestroFilas;
+      const LOTE = 300;   // Supabase corta a los 8 s: lotes chicos (el maestro completo trae la fila entera de CHESS)
       let nuevos = 0, actualizados = 0;
-      for (let i = 0; i < filas.length; i += 1000){
-        const { data, error } = await sb.rpc('cargar_maestro_clientes', { p_filas: filas.slice(i, i + 1000) });
-        if (error) throw new Error('lote ' + (i / 1000 + 1) + ': ' + error.message);
-        nuevos += (data && data.nuevos) || 0;
-        actualizados += (data && data.actualizados) || 0;
+      // Si un lote se pasa de tiempo, se reintenta partido a la mitad. Es seguro repetir:
+      // lo que ya entró queda igual y no se duplica.
+      async function enviarLote(lote, intento) {
+        const { data, error } = await sb.rpc('cargar_maestro_clientes', { p_filas: lote });
+        if (!error) {
+          nuevos += (data && data.nuevos) || 0;
+          actualizados += (data && data.actualizados) || 0;
+          return;
+        }
+        const timeout = /57014|statement timeout/i.test(error.message || '') || error.code === '57014';
+        if (timeout && lote.length > 25) {
+          const mitad = Math.ceil(lote.length / 2);
+          await enviarLote(lote.slice(0, mitad), 0);
+          await enviarLote(lote.slice(mitad), 0);
+          return;
+        }
+        if (timeout && intento < 2) {
+          await new Promise(r => setTimeout(r, 1500 * (intento + 1)));
+          return enviarLote(lote, intento + 1);
+        }
+        throw new Error(error.message);
+      }
+      for (let i = 0; i < filas.length; i += LOTE){
+        mostrar(maestroMsg, `Cargando... ${Math.min(i + LOTE, filas.length)} de ${filas.length} clientes`);
+        try { await enviarLote(filas.slice(i, i + LOTE), 0); }
+        catch (e) { throw new Error('clientes ' + (i + 1) + ' a ' + Math.min(i + LOTE, filas.length) + ': ' + e.message); }
       }
       const { data: borrados, error: errBorra } = await sb.rpc('podar_maestro_clientes', { p_clientes: filas.map(f => f.cliente) });
       if (errBorra) throw new Error('al limpiar clientes viejos: ' + errBorra.message);
