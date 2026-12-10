@@ -3,7 +3,8 @@
 // Solo el auditor puede escribir: lo valida RLS en la base, no este archivo.
 //
 // SKUs: columnas sku_id, short_description, full_description.
-//   Clave (id_sku, desc_larga). Pares repetidos: se queda el primero.
+//   desc_larga guarda la tarea LIMPIA (claveTarea de api.js), no el texto original:
+//   las tareas que solo cambian en HL o bultos quedan en una sola fila. Clave (id_sku, desc_larga).
 //   short_description es opcional y no se guarda (desc_corta se eliminó de la tabla).
 //   Al terminar bien, borra los SKUs que no vinieron en el archivo.
 // Tareas: acepta la plana CRUDA de CMQ (CSV de ~100 MB) o una ya filtrada.
@@ -180,12 +181,15 @@
     const iId = columna(headers, 'sku_id');
     const iLarga = columna(headers, 'full_description');
 
+    // Se guarda la tarea ya limpia (claveTarea de api.js: sin *BONUS*, "CNC - ON-", paréntesis ni HL),
+    // que es lo único que leen las funciones del Planificador. Así ~560.000 filas quedan en ~4.000.
+    if (typeof claveTarea !== 'function') throw new Error('Falta claveTarea (api.js). Recargá la página.');
     const vistos = new Set();
     const datos = [];
     for (const f of filas) {
       const id = (f[iId] || '').trim();
       if (!id) continue;
-      const larga = (f[iLarga] || '').trim();
+      const larga = claveTarea((f[iLarga] || '').trim());
       const clave = id + '\u0001' + larga;
       if (vistos.has(clave)) continue;
       vistos.add(clave);
