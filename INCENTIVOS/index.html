@@ -372,12 +372,8 @@ function filaVacia(name, cartera) {
 
 function sumar(items, name) {
   const s = filaVacia(name, CARTERA ? 0 : null);
-  // GAP del grupo = suma de lo que le falta a cada promotor (el que pasó el objetivo no compensa a otro)
-  for (const b of COB) s.cob[b.key].falta = 0;
-  for (const v of VOL) s.vol[v.key].falta = 0;
+  // GAP del grupo = objetivo total − CCC/volumen total (resta simple, se calcula en filaCeldas)
   for (const p of items) {
-    for (const b of COB) s.cob[b.key].falta += faltaPara(p.cob[b.key].obj, p.cob[b.key].ccc);
-    for (const v of VOL) s.vol[v.key].falta += faltaPara(p.vol[v.key].obj, p.vol[v.key].acum);
     if (CARTERA) s.cartera += p.cartera;
     for (const b of COB) { s.cob[b.key].ccc += p.cob[b.key].ccc; s.cob[b.key].nuevos += p.cob[b.key].nuevos; s.cob[b.key].obj += p.cob[b.key].obj; }
     for (const v of VOL) { s.vol[v.key].acum += p.vol[v.key].acum; s.vol[v.key].dia += p.vol[v.key].dia; s.vol[v.key].obj += p.vol[v.key].obj; }
