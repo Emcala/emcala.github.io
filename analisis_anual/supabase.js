@@ -101,10 +101,47 @@ async function cargarNombres() {
   const [sup, vend, cli] = await Promise.all([
     tomarTodo('supervisores_ventas?select=cod_s,nombre&order=cod_s'),
     tomarTodo('vendedores_ventas?select=cod_s2,nombre&order=cod_s2'),
-    tomarTodo('clientes_ventas?select=cli,nombre&order=cli')
+    cargarClientesMaestro()
   ]);
   const mapa = (arr, k) => { const m = {}; arr.forEach(x => { m[x[k]] = x.nombre; }); return m; };
-  return { sup: mapa(sup, 'cod_s'), vend: mapa(vend, 'cod_s2'), cli: mapa(cli, 'cli') };
+  return { sup: mapa(sup, 'cod_s'), vend: mapa(vend, 'cod_s2'), cli: cli };
+}
+
+// Nombres de clientes: "Razon social" del maestro de CHESS (página Cargas), con los anulados incluidos.
+// La lista se guarda en el navegador y solo se vuelve a bajar cuando cambia el maestro.
+const CLIENTES_LS = 'aa_clientes_maestro';
+let _clientesMaestro = null;
+async function cargarClientesMaestro() {
+  if (_clientesMaestro) return _clientesMaestro;
+  let guardado = null;
+  try { guardado = JSON.parse(localStorage.getItem(CLIENTES_LS) || 'null'); } catch (e) { guardado = null; }
+  try {
+    const r = await sbRpc('analisis_anual_clientes', { p_version: (guardado && guardado.version) || null });
+    if (r && Array.isArray(r.clientes)) {
+      const m = {};
+      r.clientes.forEach(par => { if (par[0]) m[par[0]] = par[1] || ''; });
+      guardado = { version: r.version, mapa: m };
+      try { localStorage.setItem(CLIENTES_LS, JSON.stringify(guardado)); } catch (e) { }
+    }
+  } catch (e) {
+    console.warn('[Análisis Anual] No se pudieron leer los nombres del maestro de clientes:', e.message);
+  }
+  _clientesMaestro = (guardado && guardado.mapa) || {};
+  return _clientesMaestro;
+}
+
+// Las filas guardadas en la caché del navegador traen el nombre de cuando se bajaron:
+// se les pone el nombre actual del maestro cada vez que se abre el dashboard.
+async function aplicarNombresClientes(filasPorAnio) {
+  const m = await cargarClientesMaestro();
+  if (!m || !Object.keys(m).length) return;
+  Object.keys(filasPorAnio).forEach(y => {
+    const arr = filasPorAnio[y] || [];
+    for (let i = 0; i < arr.length; i++) {
+      const n = m[arr[i].cli];
+      if (n) arr[i].cliN = n;
+    }
+  });
 }
 
 const MESES_ES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
@@ -425,6 +462,7 @@ async function loadDatosDesdeSupabase(forzarSinCache) {
         await idbGuardarAnio(p.yr, p.actualizado_en, p.base, p.mesesMeta);
       }
       mostrarCarga('Cargando datos', 'Recuperando ventas desde almacenamiento local…', 100);
+      await aplicarNombresClientes(filasPorAnio);
       return armarDATA(aniosMeta, filasPorAnio, true);
     }
 
@@ -469,6 +507,7 @@ async function loadDatosDesdeSupabase(forzarSinCache) {
       filasPorAnio[p.yr] = filas;
     }
 
+    await aplicarNombresClientes(filasPorAnio);
     return armarDATA(aniosMeta, filasPorAnio, false);
   } catch (e) {
     return { ok: false, error: e.message };
@@ -517,7 +556,7 @@ async function loadMetaSupabase() {
 
 // ── Nombres: actualiza las tablas de búsqueda (código → nombre) ──
 // Las filas de ventas guardan solo códigos; los nombres viven en estas tablas.
-// Sin esto, un cliente/vendedor/supervisor nuevo aparecería sin nombre.
+// Sin esto, un vendedor/supervisor nuevo aparecería sin nombre (los clientes salen del maestro).
 async function upsertarNombres(rows) {
   const unicos = (kCod, kNom) => {
     const m = new Map();
@@ -530,8 +569,8 @@ async function upsertarNombres(rows) {
   };
   const sets = [
     ['supervisores_ventas', 'cod_s', unicos('codS', 'sdv')],
-    ['vendedores_ventas', 'cod_s2', unicos('codS2', 'sdv2')],
-    ['clientes_ventas', 'cli', unicos('cli', 'cliN')]
+    ['vendedores_ventas', 'cod_s2', unicos('codS2', 'sdv2')]
+    // Los clientes ya no se guardan acá: el nombre sale del maestro de clientes (analisis_anual_clientes)
   ];
   for (const [tabla, col, items] of sets) {
     const payload = items.map(x => ({ [col]: x.c, nombre: x.n }));
