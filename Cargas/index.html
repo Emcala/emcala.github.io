@@ -43,7 +43,7 @@
 
   <div id="contenido" class="card hidden">
     <h2>Maestro de clientes (CHESS ERP)</h2>
-    <p>Descargá el maestro desde CHESS ERP y cargalo acá. Se guarda la fila completa de cada cliente y, aparte, el promotor (personal comercial) y los días de visita del maestro.</p>
+    <p>Descargá el maestro desde CHESS ERP y cargalo acá. Puede ir completo, con los anulados: cada app usa solo los activos. Se guarda la fila completa de cada cliente y, aparte, el promotor (personal comercial) y los días de visita del maestro.</p>
     <input type="file" id="maestro-file" accept=".xlsx,.xls,.csv">
     <div style="margin-top:12px">
       <button class="btn" id="btn-maestro" disabled>Cargar maestro</button>
@@ -128,8 +128,10 @@
         maestroFilas = [...mapa.values()];
         const sinPromotor = maestroFilas.filter(f => !f.personal_comercial_codigo || f.personal_comercial_codigo === '0').length;
         const sinDias = maestroFilas.filter(f => !f.dias_maestro).length;
+        // Se puede subir el maestro completo: las apps que necesitan solo activos leen la vista clientes_activos (Anulado distinto de SI).
+        const anulados = maestroFilas.filter(f => ['SI', 'S', 'YES', 'TRUE', '1'].includes(String((f.datos && f.datos['Anulado']) || '').trim().toUpperCase())).length;
         mostrar(maestroMsg,
-          `Listo para cargar: ${maestroFilas.length} clientes.\n` +
+          `Listo para cargar: ${maestroFilas.length} clientes (${maestroFilas.length - anulados} activos, ${anulados} anulados).\n` +
           `Sin promotor: ${sinPromotor}. Sin días de visita: ${sinDias}. Filas sin código de cliente: ${sinCliente}.`);
         btnMaestro.disabled = false;
       } catch (err) {

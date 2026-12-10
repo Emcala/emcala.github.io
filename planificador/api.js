@@ -2,7 +2,7 @@
     // Datos que validan el CV — se leen de SUPABASE al importar ventas:
     //   1) Maestro de SKUs habilitados (RPC planificador_skus_ids: id_sku distintos)
     //   2) Plana de Tareas del mes comercial (planificador_tareas, solo CZA y UNG)
-    //   3) Días de visita por cliente (maestro de clientes de CHESS en maestro_clientes, página Cargas)
+    //   3) Días de visita por cliente (maestro de clientes de CHESS, vista clientes_activos, página Cargas)
     // Nada de esto pasa por el GAS ni queda cacheado de la apertura de la página.
     // =====================================================================
     // skuMaster se declara en main.js: [{ id }] — csv-parser.js solo usa el id como compuerta
@@ -214,14 +214,14 @@
       return dias;
     }
 
-    // Maestro de clientes de CHESS (tabla maestro_clientes, se carga desde la página Cargas):
+    // Maestro de clientes de CHESS (se carga desde la página Cargas), solo activos (vista clientes_activos):
     // cliente + dias_maestro ("Fuerza de venta 1 Dias de visita"). Se lee de a páginas.
     async function syncVisitas() {
       const PAGINA = 1000;
       const map = {};
       for (let offset = 0; ; offset += PAGINA) {
         const res = await EmcalaAuth.sbRest(
-          'maestro_clientes?select=cliente,dias_maestro&order=cliente.asc&limit=' + PAGINA + '&offset=' + offset
+          'clientes_activos?select=cliente,dias_maestro&order=cliente.asc&limit=' + PAGINA + '&offset=' + offset
         );
         const filas = await res.json();
         for (const f of filas) {
