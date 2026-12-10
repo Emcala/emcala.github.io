@@ -2,7 +2,7 @@
     // Datos que validan el CV — se leen de SUPABASE al importar ventas:
     //   1) Maestro de SKUs habilitados (RPC planificador_skus_ids: id_sku distintos)
     //   2) Plana de Tareas del mes comercial (planificador_tareas, solo CZA y UNG)
-    //   3) Días de visita por cliente (maestro de clientes de Axum en zonas_surcala_base)
+    //   3) Días de visita por cliente (maestro de clientes de CHESS en maestro_clientes, página Cargas)
     // Nada de esto pasa por el GAS ni queda cacheado de la apertura de la página.
     // =====================================================================
     // skuMaster se declara en main.js: [{ id }] — csv-parser.js solo usa el id como compuerta
@@ -214,26 +214,22 @@
       return dias;
     }
 
-    // Maestro de clientes de Axum (el mismo que usa el mapa Surcala): codigo + "Dia de visita".
+    // Maestro de clientes de CHESS (tabla maestro_clientes, se carga desde la página Cargas):
+    // cliente + dias_maestro ("Fuerza de venta 1 Dias de visita"). Se lee de a páginas.
     async function syncVisitas() {
-      const res = await EmcalaAuth.sbRest('zonas_surcala_base?id=eq.actual&select=csv_text');
-      const filas = await res.json();
-      const texto = filas && filas[0] && filas[0].csv_text;
-      if (!texto) return 0;
-      const lineas = texto.replace(/^﻿/, '').split(/\r?\n/);
-      const sep = lineas[0].indexOf(';') >= 0 ? ';' : ',';
-      const cab = lineas[0].split(sep).map(h => h.trim().toLowerCase());
-      const iCod = cab.indexOf('codigo');
-      let iDia = cab.indexOf('dia de visita');
-      if (iDia < 0) iDia = cab.findIndex(h => h.includes('visita') || h.includes('frecuencia'));
-      if (iCod < 0 || iDia < 0) throw new Error('El maestro de clientes no tiene las columnas "codigo" y "Dia de visita".');
+      const PAGINA = 1000;
       const map = {};
-      for (let i = 1; i < lineas.length; i++) {
-        if (!lineas[i]) continue;
-        const cols = lineas[i].split(sep);
-        const id = normalizarIdCliente(cols[iCod]);
-        if (!id) continue;
-        map[id] = parsearDiasVisita(cols[iDia]);
+      for (let offset = 0; ; offset += PAGINA) {
+        const res = await EmcalaAuth.sbRest(
+          'maestro_clientes?select=cliente,dias_maestro&order=cliente.asc&limit=' + PAGINA + '&offset=' + offset
+        );
+        const filas = await res.json();
+        for (const f of filas) {
+          const id = normalizarIdCliente(f.cliente);
+          if (!id) continue;
+          map[id] = parsearDiasVisita(f.dias_maestro);
+        }
+        if (filas.length < PAGINA) break;
       }
       visitasMaster = map;
       console.log('Días de visita (Supabase):', Object.keys(map).length, 'clientes');
@@ -258,7 +254,7 @@
         if (!nTareas) return 'No hay plana de tareas cargada para ' + cMonth + '.\nCargala desde este mismo botón y volvé a importar las ventas.';
         if (!nSkus) return 'No hay SKUs cargados en la nube.\nCargá el maestro de SKUs y volvé a importar las ventas.';
         if (!nMarcas) return 'No se pudieron leer las marcas de los SKUs que validan.\nRevisá la función planificador_skus_marcas en Supabase y volvé a importar las ventas.';
-        if (!nVisitas) return 'No hay maestro de clientes con días de visita en la nube.\nCargalo desde el mapa Surcala y volvé a importar las ventas.';
+        if (!nVisitas) return 'No hay maestro de clientes con días de visita en la nube.\nCargalo desde la página Cargas y volvé a importar las ventas.';
         return null;
       } catch (e) {
         console.error('Error leyendo datos de CV desde Supabase:', e);
