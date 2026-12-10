@@ -144,17 +144,22 @@
     btnMaestro.disabled = true;
     mostrar(maestroMsg, 'Cargando...');
     try {
-      // Inserta/actualiza todo con la misma marca de tiempo y después borra lo que no vino en este archivo.
+      // Solo se escriben los clientes nuevos o que cambiaron (los iguales no se tocan, así no queda
+      // espacio muerto en la base). Después se borran los que no vinieron en este archivo.
       // Si algo falla a mitad, lo anterior no se pierde.
-      const inicio = new Date().toISOString();
-      const filas = maestroFilas.map(f => ({ ...f, actualizado_en: inicio }));
+      const filas = maestroFilas;
+      let nuevos = 0, actualizados = 0;
       for (let i = 0; i < filas.length; i += 1000){
-        const { error } = await sb.from('maestro_clientes').upsert(filas.slice(i, i + 1000), { onConflict: 'cliente' });
+        const { data, error } = await sb.rpc('cargar_maestro_clientes', { p_filas: filas.slice(i, i + 1000) });
         if (error) throw new Error('lote ' + (i / 1000 + 1) + ': ' + error.message);
+        nuevos += (data && data.nuevos) || 0;
+        actualizados += (data && data.actualizados) || 0;
       }
-      const { error: errBorra } = await sb.from('maestro_clientes').delete().lt('actualizado_en', inicio);
+      const { data: borrados, error: errBorra } = await sb.rpc('podar_maestro_clientes', { p_clientes: filas.map(f => f.cliente) });
       if (errBorra) throw new Error('al limpiar clientes viejos: ' + errBorra.message);
-      mostrar(maestroMsg, `Maestro cargado: ${filas.length} clientes.`, 'ok');
+      mostrar(maestroMsg,
+        `Maestro cargado: ${filas.length} clientes.\n` +
+        `Nuevos: ${nuevos}. Con cambios: ${actualizados}. Sin cambios: ${filas.length - nuevos - actualizados}. Dados de baja: ${borrados || 0}.`, 'ok');
     } catch (err) {
       mostrar(maestroMsg, 'Error cargando el maestro: ' + err.message, 'err');
     } finally {
