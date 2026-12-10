@@ -212,49 +212,64 @@ async function loadMesas() {
 }
 
 // ==========================================
-// LOAD MAESTRO  (Google Sheets via Apps Script)
+// LOAD MAESTRO  (Supabase: maestro de clientes de CHESS, cargado desde Cargas)
+// La función cobertura_cartera() cuenta, por promotor (personal comercial),
+// los clientes con "Licencia alcohol" = SI que no estén anulados.
 // ==========================================
-async function loadMaestro(forceRefresh) {
+async function loadMaestro() {
   updateStatus('maestro', 'loading');
   try {
-    if (MAESTRO_SCRIPT_URL === 'PEGAR_AQUI_LA_URL_DEL_SCRIPT') {
-      updateStatus('maestro', 'error', 'Falta URL Apps Script');
-      showToast('⚠️ Falta configurar el Apps Script en app.js');
-      return;
-    }
+    const res = await EmcalaAuth.sbRest('rpc/cobertura_cartera', { method: 'POST', body: {} });
+    const filas = await res.json();
+    if (!Array.isArray(filas) || !filas.length) throw new Error('El maestro de clientes está vacío');
 
-    // GET en vez de POST: evita el redirect a googleusercontent.com que
-    // devolvía 404 intermitentes en cold start.
-    const url = MAESTRO_SCRIPT_URL 
-      + '?action=getCartera' 
-      + (forceRefresh ? '&forceRefresh=1' : '')
-      + '&_t=' + Date.now();  // Cache-buster
-    const data = await fetchJsonRetry(url);
-    
-    if (!data.ok) throw new Error(data.error || 'Error desconocido');
-
-    maestroData = data.cartera;
-    
-    // DEBUG: ver qué trae el GAS de históricos
-    console.log('📊 HIST_DEBUG:' + JSON.stringify(data.histDebug));
-    console.log('📊 HIST_ERROR:' + JSON.stringify(data.histError));
-    const _sample = Object.entries(data.historicos || {}).slice(0, 3);
-    console.log('📊 HIST_SAMPLE:' + JSON.stringify(_sample));
-    
-    if (data.historicos && Object.keys(data.historicos).length > 0) {
-      historicosData = data.historicos;
-      updateStatus('historicos', 'loaded', Object.keys(historicosData).length + ' PR');
-    } else {
-      updateStatus('historicos', 'error', 'Sin datos');
+    // Clave por código de vendedor (la que usan las Mesas) y por nombre como respaldo.
+    const cartera = {};
+    let total = 0;
+    for (const f of filas) {
+      const n = Number(f.cartera) || 0;
+      if (f.codigo) cartera[String(f.codigo).trim()] = n;
+      if (f.nombre && !(f.nombre in cartera)) cartera[f.nombre] = n;
+      total += n;
     }
-    
-    updateStatus('maestro', 'loaded', data.total + ' CLI');
-    showToast('✅ Maestro cargado: ' + data.total + ' clientes con licencia alcohol');
+    maestroData = cartera;
+
+    updateStatus('maestro', 'loaded', total + ' CLI');
+    showToast('✅ Maestro cargado: ' + total + ' clientes con licencia alcohol');
     tryRender();
   } catch (e) {
     console.error('Maestro error:', e);
     updateStatus('maestro', 'error');
-    showToast('❌ Error al cargar maestro.');
+    showToast('❌ Error al cargar el maestro de clientes (Supabase).');
+  }
+}
+
+// ==========================================
+// LOAD HISTÓRICOS  (Apps Script, acción getCartera)
+// Del GAS solo se usan los históricos (CCC MA / MMAA); la cartera sale del maestro de Supabase.
+// ==========================================
+async function loadHistoricos(forceRefresh) {
+  updateStatus('historicos', 'loading');
+  try {
+    // GET en vez de POST: evita el redirect a googleusercontent.com que
+    // devolvía 404 intermitentes en cold start.
+    const url = MAESTRO_SCRIPT_URL
+      + '?action=getCartera'
+      + (forceRefresh ? '&forceRefresh=1' : '')
+      + '&_t=' + Date.now();  // Cache-buster
+    const data = await fetchJsonRetry(url);
+    if (!data.ok) throw new Error(data.error || 'Error desconocido');
+
+    if (data.historicos && Object.keys(data.historicos).length > 0) {
+      historicosData = data.historicos;
+      updateStatus('historicos', 'loaded', Object.keys(historicosData).length + ' PR');
+      tryRender();
+    } else {
+      updateStatus('historicos', 'error', 'Sin datos');
+    }
+  } catch (e) {
+    console.error('Históricos error:', e);
+    updateStatus('historicos', 'error');
   }
 }
 
@@ -723,8 +738,9 @@ async function refreshAll() {
     // Mesas primero (loadAvance depende de mesasData), luego maestro+avance en paralelo
     await loadMesas();
     await Promise.all([
-      loadMaestro(true),   // forceRefresh=true → saltea el caché de 2hs del Maestro
-      loadAvance()         // ya trae datos en vivo (sin caché) desde el Planificador
+      loadMaestro(),          // maestro de clientes en Supabase (siempre en vivo)
+      loadAvance(),           // ya trae datos en vivo (sin caché) desde el Planificador
+      loadHistoricos(true)    // forceRefresh=true → saltea el caché de 2hs del GAS
     ]);
     showToast('✅ Datos actualizados al instante');
   } finally {
@@ -746,7 +762,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const navFilters = document.getElementById('nav-filters');
   if (navFilters) navFilters.style.display = 'none';
   
-  // PING INICIAL: despertar el GAS de Cobertura mientras cargamos las mesas.
+  // PING INICIAL: despertar el GAS de históricos mientras cargamos las mesas.
   // Es un GET liviano que devuelve {pong:true} y fuerza el cold start.
   // No bloquea el flujo principal.
   if (MAESTRO_SCRIPT_URL !== 'PEGAR_AQUI_LA_URL_DEL_SCRIPT') {
@@ -754,9 +770,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   
   // Carga secuencial correcta: mesas primero (loadAvance depende de mesasData),
-  // luego maestro y avance en paralelo.
+  // luego maestro, avance e históricos en paralelo.
   await loadMesas();
-  await Promise.all([loadMaestro(), loadAvance()]);
+  await Promise.all([loadMaestro(), loadAvance(), loadHistoricos()]);
 
   const btn = document.getElementById('btnRefresh');
   if (btn) btn.addEventListener('click', refreshAll);
