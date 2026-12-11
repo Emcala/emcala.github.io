@@ -985,14 +985,17 @@ createMultiSelect({
 // Marca dropdown (multi-select)
 const MARCA_LIST = [
   { key: 'BRAHMA', label: 'Brahma' },
+  { key: 'BRAHMA FT', label: 'Brahma FT' },
   { key: 'QUILMES', label: 'Quilmes' },
   { key: 'BUDWEISER', label: 'Budweiser' },
   { key: '1890', label: '1890' },
   { key: 'ANDES', label: 'Andes' },
   { key: 'MICHELOB', label: 'Michelob' },
   { key: 'STELLA', label: 'Stella Artois' },
+  { key: 'STELLA PG', label: 'Stella Pure Gold' },
   { key: 'CORONA', label: 'Corona' },
   { key: 'PATAGONIA', label: 'Patagonia' },
+  { key: 'FLYING FISH', label: 'Flying Fish' },
 ];
 
 createMultiSelect({
@@ -1020,6 +1023,17 @@ function getMarca(prod) {
   if (prod.startsWith('STELLA')) return 'STELLA';
   if (prod.startsWith('ANDES')) return 'ANDES';
   return null;
+}
+
+// Marca para la página Cervezas: separa Stella Pure Gold, Brahma FT y Flying Fish.
+// getMarca() no cambia (la usan Ranking, Marcas y Balanced Choices).
+function getMarcaCerv(prod) {
+  if (!prod) return null;
+  if (prod.startsWith('FLYING FISH')) return 'FLYING FISH';
+  const m = getMarca(prod);
+  if (m === 'STELLA' && prod.includes('PURE GOLD')) return 'STELLA PG';
+  if (m === 'BRAHMA' && prod.startsWith('BRAHMA FT')) return 'BRAHMA FT';
+  return m;
 }
 
 // Deriva marca UNG del nombre de producto (fallback cuando r.marca está vacío)
@@ -1054,6 +1068,9 @@ function getCalibre(cal) {
 // Segment maps
 const SEG_CV = new Set(['BRAHMA', 'QUILMES', 'BUDWEISER', '1890']);
 const SEG_AC = new Set(['ANDES', 'MICHELOB', 'STELLA', 'CORONA', 'PATAGONIA']);
+// Segmentos de la página Cervezas (incluyen las marcas que solo separa getMarcaCerv)
+const SEG_CV4 = new Set([...SEG_CV, 'BRAHMA FT', 'FLYING FISH']);
+const SEG_AC4 = new Set([...SEG_AC, 'STELLA PG']);
 
 // Stella Pure Gold: "STELLA ARTOIS PURE GOLD ..." y "STELLA PURE GOLD ..."
 function isStellaPG(r) {
@@ -1093,7 +1110,10 @@ const BRAND_COLORS = {
   'MICHELOB': '#6366f1',   // índigo
   'STELLA': '#34d399',   // verde menta
   'CORONA': '#fb923c',   // naranja suave
-  'PATAGONIA': '#a78bfa'   // violeta suave
+  'PATAGONIA': '#a78bfa',   // violeta suave
+  'BRAHMA FT': '#0ea5e9',   // celeste
+  'STELLA PG': '#d4a017',   // dorado (igual que en Balanced)
+  'FLYING FISH': '#f472b6'  // rosa
 };
 
 function getRows4(yr, extraFilter) {
@@ -1102,7 +1122,7 @@ function getRows4(yr, extraFilter) {
   return DATA.filter(r => {
     if (r.yr != yr || r.un !== 'CERVEZAS CMQ') return false;
     if (!pf(r)) return false;
-    const marca = getMarca(r.prod2);
+    const marca = getMarcaCerv(r.prod2);
     if (!marca) return false; // exclude OTROS
     if (r.hl <= 0) return false; // only actual sales
     // Calibre filter (multi-select; calSel vacío = todos)
@@ -1128,10 +1148,10 @@ function makeDonut(id, segFilter, yr, mes = null, isBCDonut = false) {
     if (!pf(r)) return false;
     if (r.hl <= 0) return false;
     if (!ST[4].calSel.has(r.calibre)) return false;
-    if (!ST[4].marcaSel.has(getMarca(r.prod2))) return false;
+    if (!ST[4].marcaSel.has(getMarcaCerv(r.prod2))) return false;
     return segFilter(r);
   }).forEach(r => {
-    const m = isBCDonut ? getBCLabel(r) : getMarca(r.prod2);
+    const m = isBCDonut ? getBCLabel(r) : getMarcaCerv(r.prod2);
     if (!m) return;
     volByBrand[m] = (volByBrand[m] || 0) + r.hl;
   });
@@ -1206,8 +1226,8 @@ function render4() {
   setKPI('k4-3', `TBD ${last}`, d26b[last], pct(d26b[last], d25b[last]));
 
   // Donuts — último mes de 2026
-  makeDonut('d-cv', r => SEG_CV.has(getMarca(r.prod2)), 2026, last);
-  makeDonut('d-ac', r => SEG_AC.has(getMarca(r.prod2)), 2026, last);
+  makeDonut('d-cv', r => SEG_CV4.has(getMarcaCerv(r.prod2)), 2026, last);
+  makeDonut('d-ac', r => SEG_AC4.has(getMarcaCerv(r.prod2)), 2026, last);
   makeDonut('d-bc', r => isBC(r), 2026, last, true);
 
   makeMonthly('c4-hl', d25v, d26v, '#f97316');
