@@ -1197,7 +1197,7 @@ function render4() {
   const hasSel = ST[4].activePromos.size > 0;
 
   document.getElementById('up4').style.display = hasData && hasSel ? 'none' : 'flex';
-  document.getElementById('kpi4').style.display = hasData && hasSel ? 'flex' : 'none';
+  document.getElementById('kpi4').style.display = 'none'; // Cervezas sin tarjetas KPI: más lugar para los gráficos
   document.getElementById('donuts-row').style.display = hasData && hasSel ? 'flex' : 'none';
   document.getElementById('body4').style.display = hasData && hasSel ? 'flex' : 'none';
   if (!hasData || !hasSel) return;
