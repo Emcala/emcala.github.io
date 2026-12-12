@@ -474,11 +474,27 @@
         document.getElementById('date-input').value = csvDates[0];
       }
       
+      // Bloquear la fecha y Sincronizar mientras se suben las ventas (antes quedaban libres unos
+      // segundos entre el aviso y el "Descargando datos" de performSync, y se podía cambiar de fecha).
+      const dateElSubida = document.getElementById('date-input');
+      const btnSyncSubida = document.getElementById('btn-sync');
+      if (!btnSyncSubida.dataset.origText) btnSyncSubida.dataset.origText = btnSyncSubida.innerHTML;
+      const liberarSubida = () => {
+        dateElSubida.disabled = false;
+        btnSyncSubida.disabled = false;
+        btnSyncSubida.innerHTML = btnSyncSubida.dataset.origText;
+      };
+      dateElSubida.disabled = true;
+      btnSyncSubida.disabled = true;
+      btnSyncSubida.innerHTML = '⏳ Subiendo ventas...';
+
       alert(`Subiendo ${processedDatesCount} fechas (${payload.length} registros) a la nube, por favor esperá...`);
       
-      // ENVIAR DIRECTO A LA NUBE (sin localStorage intermediario)
-      setTimeout(async () => {
+      // ENVIAR DIRECTO A LA NUBE (sin localStorage intermediario).
+      // Se devuelve la promesa para que el botón de importar siga ocupado hasta terminar.
+      return (async () => {
         if (SCRIPT_URL === 'AQUI_VA_LA_URL_DE_TU_APPS_SCRIPT') {
+          liberarSubida();
           alert('No se pueden subir a la nube porque falta SCRIPT_URL');
           return;
         }
@@ -494,10 +510,12 @@
             // Sincronizar para traer los datos frescos de la nube
             await performSync();
           } else {
+            liberarSubida();
             alert('Error al subir ventas a la nube: ' + result.message);
           }
         } catch (e) {
+          liberarSubida();
           alert('❌ Error de conexión al intentar subir los datos a la nube.');
         }
-      }, 500);
+      })();
     }

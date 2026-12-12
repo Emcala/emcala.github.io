@@ -562,9 +562,9 @@
               }
               
               btnImportAuto.innerHTML = '⏳ Procesando CSV de Ventas...';
-              setTimeout(() => {
+              setTimeout(async () => {
                 try {
-                  parseCSVAndApply(evt.target.result);
+                  await parseCSVAndApply(evt.target.result);
                 } catch (error) {
                   console.error("Error procesando Ventas CSV:", error);
                   alert("Hubo un error procesando el archivo CSV de Ventas: " + error.message);
