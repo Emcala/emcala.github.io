@@ -28,7 +28,11 @@ alter table public.maestro_clientes
     case when upper(coalesce(btrim(datos->>'Anulado'),'NO')) in ('SI','S','YES','TRUE','1')
          then coalesce(public.parse_fecha_mdy(datos->>'Anulado fecha'), date '1900-01-01') end) stored,
   add column if not exists licencia_alcohol boolean generated always as (upper(coalesce(btrim(datos->>'Licencia alcohol'),'')) = 'SI') stored,
-  add column if not exists fv_anulada boolean generated always as (coalesce(lower(btrim(datos->>'Fuerza de venta 1 Anulado')),'no') = 'yes') stored;
+  add column if not exists fv_anulada boolean generated always as (coalesce(lower(btrim(datos->>'Fuerza de venta 1 Anulado')),'no') = 'yes') stored,
+  -- Fecha en que se anuló la fuerza de venta 1 (null = vigente): un cliente anulado en diciembre seguía vigente en noviembre.
+  add column if not exists fv_anulado_fecha date generated always as (
+    case when coalesce(lower(btrim(datos->>'Fuerza de venta 1 Anulado')),'no') = 'yes'
+         then coalesce(public.parse_fecha_mdy(datos->>'Fuerza de venta 1 Fecha de anulacion'), date '1900-01-01') end) stored;
 
 -- Resumen de la base anual: C = cerveza (CERVEZAS CMQ), N = NABS (UNG); solo HL > 0.
 create table if not exists public.compras_cliente_mes (
@@ -116,9 +120,10 @@ begin
   with cart as (       -- cartera al cierre del mes (hoy si es el mes en curso)
     select cliente, personal_comercial_codigo as ruta, licencia_alcohol as licencia, alta_fecha as alta
     from maestro_clientes
-    where coalesce(personal_comercial_codigo,'0') <> '0' and not fv_anulada
+    where coalesce(personal_comercial_codigo,'0') <> '0'
       and (alta_fecha is null or alta_fecha < corte)
       and (anulado_fecha is null or anulado_fecha >= corte)
+      and (fv_anulado_fecha is null or fv_anulado_fecha >= corte)
   ),
   compras_u3m as (select distinct cli, un from compras_cliente_mes where mes >= v_ini and mes < m),
   compras_mes as (select distinct cli, un from compras_cliente_mes where mes = m),
