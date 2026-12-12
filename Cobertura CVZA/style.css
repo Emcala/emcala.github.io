@@ -164,6 +164,8 @@ select#monthSelect{
 /* ---- DIAS INFO ---- */
 .dias-info{text-align:center;font-size:12px;color:rgba(255,255,255,0.6);margin:10px 0;}
 .dias-info strong{color:#22c55e;}
+.dias-info .aviso{margin:8px auto 0;max-width:720px;padding:8px 12px;border-radius:8px;background:rgba(245,158,11,0.15);border:1px solid rgba(245,158,11,0.5);color:#fde68a;}
+.dias-info .aviso strong{color:#fbbf24;}
 
 /* ---- MAIN CONTAINER ---- */
 .container{flex:1;padding:14px;display:flex;flex-direction:column;min-height:0;}
