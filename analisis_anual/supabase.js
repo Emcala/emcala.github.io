@@ -11,6 +11,33 @@
 const SUPABASE_URL = 'https://tdwdqgtnyqnsigzhhxsl.supabase.co';
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRkd2RxZ3RueXFuc2lnemhoeHNsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODMwOTE3NDcsImV4cCI6MjA5ODY2Nzc0N30.aiYnQ3g1HIk1e4G89sODitBqtPlzva_akCz5ruvLw-8';
 
+// Las ventas del Análisis Anual viven en otro proyecto de Supabase (Portal Surcala Anual),
+// para no llenar la base del Portal. Se llega a ellas por la función "anual", que valida la
+// sesión del Portal y solo deja escribir al auditor. Maestro de clientes y nombres de
+// vendedores/supervisores siguen en el proyecto principal.
+const ANUAL_FN_URL = 'https://dobtjnypocgivltgxxuc.supabase.co/functions/v1/anual';
+const ANUAL_TABLAS = ['analisis_anual_ventas', 'analisis_anual_meta', 'analisis_anual_meta_mes'];
+function esRutaAnual(path) { return ANUAL_TABLAS.includes(String(path).split('?')[0]); }
+function esRpcAnual(fn) { return String(fn).startsWith('analisis_anual_') && fn !== 'analisis_anual_clientes'; }
+
+async function anualFetch(path, method, body, prefer) {
+  const token = await getToken();
+  if (!token) throw new Error('No hay sesión activa (sin token). Volvé a iniciar sesión.');
+  const res = await fetch(ANUAL_FN_URL, {
+    method: 'POST',
+    headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path, method: method || 'GET', body, prefer })
+  });
+  const txt = await res.text();
+  if (!res.ok) {
+    const err = new Error(`Supabase ${res.status}: ${txt.slice(0, 300)}`);
+    err.status = res.status;
+    throw err;
+  }
+  if (!txt) return null;
+  try { return JSON.parse(txt); } catch (e) { return txt; }
+}
+
 const TABLE_VENTAS = 'analisis_anual_ventas';
 const TABLE_META = 'analisis_anual_meta';
 
@@ -45,6 +72,7 @@ async function getToken() {
 // ── Petición genérica a PostgREST ─────────────────────────────
 async function sbFetch(path, opts) {
   opts = opts || {};
+  if (esRutaAnual(path)) return anualFetch(path, opts.method || 'GET', opts.body, opts.prefer);
   const token = await getToken();
   const headers = {
     'apikey': SUPABASE_ANON_KEY,
@@ -174,6 +202,7 @@ async function sbGetConReintentos(path, intentos) {
   let ultimoError;
   for (let n = 1; n <= intentos; n++) {
     try {
+      if (esRutaAnual(path)) return await anualFetch(path, 'GET');
       const token = await getToken();
       const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
         headers: {
@@ -626,6 +655,7 @@ async function insertarLoteConReintentos(lote, profundidad, onInsertado) {
 
 // ── Llamada a una función RPC de Postgres (POST /rest/v1/rpc/<fn>) ──
 async function sbRpc(fn, args) {
+  if (esRpcAnual(fn)) return anualFetch('rpc/' + fn, 'POST', args || {});
   const token = await getToken();
   if (!token) throw new Error('No hay sesión activa (sin token). Volvé a iniciar sesión.');
   const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
