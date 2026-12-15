@@ -108,7 +108,7 @@ const COB = [
 const OBJ_COB_ARES  = {mi: 0.75, sp: 0.75}; // mesa de Ares Pedro
 const OBJ_COB_RESTO = {mi: 0.15, sp: 0.12}; // resto de las mesas
 const pctObjCob = spv => norm(spv).split(' ').includes('ARES') ? OBJ_COB_ARES : OBJ_COB_RESTO;
-// PUNTAJE TOTAL: 4 pilares de 25% (cobertura y volumen de cada marca); sin tope: pasarse del 100% suma, para desempatar
+// PUNTAJE TOTAL: 4 pilares de 25% (cobertura y volumen de cada marca); al 100% se llega solo con las 4 patas cumplidas; ahí el excedente suma, para desempatar
 // Marcas de VOLUMEN: vol = campo de la respuesta
 // obj = campo del objetivo en la tabla incentivos_objetivos de Supabase
 const VOL = [
@@ -344,14 +344,17 @@ function pctObjCell(obj, acum) {
   return `<td class="progress-cell"><span>${Math.round(p)}%</span><div class="progress-bar-bg"><div class="progress-bar-fill" style="width:${Math.min(p, 100)}%;background:${objColor(p)}"></div></div></td>`;
 }
 
-// Puntaje total: suma de pilares de 25%, cada uno = cumplimiento sin tope (puede pasar de 100% para desempatar)
+// Puntaje total: 4 pilares de 25%. Si falta cumplir alguno, cada pilar topea en 100% (el total queda
+// debajo de 100%: lo que sobra en una pata no tapa a otra). Con los 4 cumplidos, el excedente suma y desempata.
 function puntaje(d) {
-  const cumple = (val, obj) => obj ? val / obj : 0;
+  // Misma tolerancia que el ✓ del GAP (0,005)
+  const cumple = (val, obj) => !obj ? 0 : obj - val <= 0.005 ? Math.max(val / obj, 1) : val / obj;
   const pilares = [
     ...COB.map(b => cumple(d.cob[b.key].ccc, d.cob[b.key].obj)),
     ...VOL.map(v => cumple(d.vol[v.key].acum, d.vol[v.key].obj))
   ];
-  return pilares.reduce((a, c) => a + c, 0) / pilares.length * 100;
+  const todos = pilares.every(c => c >= 1);
+  return pilares.reduce((a, c) => a + (todos ? c : Math.min(c, 1)), 0) / pilares.length * 100;
 }
 // Lo que falta para llegar al 100% del objetivo (0 si ya llegó)
 const faltaPara = (obj, val) => obj ? Math.max(obj - val, 0) : 0;
@@ -362,7 +365,9 @@ function faltaCell(obj, falta, fmt) {
   return `<td class="falta">${fmt(falta)}</td>`;
 }
 function puntajeCell(p) {
-  return `<td class="progress-cell sep"><span>${Math.round(p)}%</span><div class="progress-bar-bg"><div class="progress-bar-fill" style="width:${Math.min(p, 100)}%;background:${objColor(p)}"></div></div></td>`;
+  // Sin las 4 patas cumplidas nunca se muestra 100% por redondeo
+  const txt = p < 100 ? Math.min(Math.round(p), 99) : Math.round(p);
+  return `<td class="progress-cell sep"><span>${txt}%</span><div class="progress-bar-bg"><div class="progress-bar-fill" style="width:${Math.min(p, 100)}%;background:${objColor(p)}"></div></div></td>`;
 }
 
 function filaVacia(name, cartera) {
