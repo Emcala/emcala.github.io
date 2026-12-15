@@ -789,11 +789,13 @@
     // Color y popup de un cliente. compro: true/false según el Planificador,
     // null si no hay datos, undefined mientras se consulta.
     function pintarCliente(marcador, f, dia, compro) {
-      const color = compro ? '#10b981' : (compro === false ? '#94a3b8' : '#20b2aa');
+      // Blanco con borde gris = todavía no se sabe (no usar verdes: se confunde con "compró")
+      const sinDato = compro === undefined || compro === null;
+      const color = sinDato ? '#ffffff' : (compro ? '#10b981' : '#94a3b8');
       const estadoCompra = compro === undefined ? 'Compra: consultando el Planificador...'
         : compro === null ? 'Compra: sin datos del Planificador'
         : (compro ? 'Compró cerveza o NABS ese día' : 'No compró ese día');
-      marcador.setStyle({ fillColor: color });
+      marcador.setStyle({ fillColor: color, color: sinDato ? '#64748b' : '#0d6e6e' });
       const html =
         `<strong>${esc(f.razon_social || '')}</strong><br>` +
         `${esc(f.domicilio || '')}<br>` +
