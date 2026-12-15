@@ -106,7 +106,7 @@ const COB = [
 const OBJ_COB_ARES  = {mi: 0.75, sp: 0.75}; // mesa de Ares Pedro
 const OBJ_COB_RESTO = {mi: 0.15, sp: 0.12}; // resto de las mesas
 const pctObjCob = spv => norm(spv).split(' ').includes('ARES') ? OBJ_COB_ARES : OBJ_COB_RESTO;
-// PUNTAJE TOTAL: 4 pilares de 25% (cobertura y volumen de cada marca); cada pilar con tope 100%
+// PUNTAJE TOTAL: 4 pilares de 25% (cobertura y volumen de cada marca); sin tope: pasarse del 100% suma, para desempatar
 // Marcas de VOLUMEN: vol = campo de la respuesta
 // obj = campo del objetivo en la tabla incentivos_objetivos de Supabase
 const VOL = [
@@ -342,9 +342,9 @@ function pctObjCell(obj, acum) {
   return `<td class="progress-cell"><span>${Math.round(p)}%</span><div class="progress-bar-bg"><div class="progress-bar-fill" style="width:${Math.min(p, 100)}%;background:${objColor(p)}"></div></div></td>`;
 }
 
-// Puntaje total: suma de pilares de 25%, cada uno = cumplimiento con tope 100%
+// Puntaje total: suma de pilares de 25%, cada uno = cumplimiento sin tope (puede pasar de 100% para desempatar)
 function puntaje(d) {
-  const cumple = (val, obj) => obj ? Math.min(val / obj, 1) : 0;
+  const cumple = (val, obj) => obj ? val / obj : 0;
   const pilares = [
     ...COB.map(b => cumple(d.cob[b.key].ccc, d.cob[b.key].obj)),
     ...VOL.map(v => cumple(d.vol[v.key].acum, d.vol[v.key].obj))
