@@ -7,155 +7,164 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;700;800;900&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap');
 
     :root {
-      --bg: #0f172a;
-      --surf: #1e293b;
-      --brd: #334155;
-      --acc: #1B5FA8;
-      --txt: #f8fafc;
-      --muted: #94a3b8;
-      --green: #10b981;
-      --red: #ef4444;
-      --shad: 0 8px 16px rgba(0, 0, 0, 0.4);
+      --bg: #e8eaed;
+      --surf: #ffffff;
+      --brd: #dadce0;
+      --acc: #1a73e8;
+      --txt: #202124;
+      --muted: #5f6368;
+      --green: #1e8e3e;
+      --red: #d93025;
+      --shad: 0 1px 2px rgba(60,64,67,0.3), 0 2px 6px 2px rgba(60,64,67,0.15);
+      --panel: 380px;
     }
 
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html, body { height: 100vh; height: 100dvh; }
-    body { background: var(--bg); color: var(--txt); font-family: 'Bricolage Grotesque', sans-serif; overflow: hidden; }
+    body { background: var(--bg); color: var(--txt); font-family: Roboto, Arial, sans-serif; overflow: hidden; }
+    button { font-family: inherit; }
+    button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
 
-    .hdr { background: rgba(30,41,59,0.9); border-bottom: 1px solid var(--brd); padding: 12px 20px; display:flex; justify-content:space-between; align-items:center; z-index: 1000; position: relative; }
-    .hdr h1 { font-weight: 800; font-size: 18px; color: #fff; text-transform: uppercase; margin:0; }
-    .hdr h1 span { color: var(--muted); font-weight: 600; }
-
-    .user-badge { display: flex; align-items: center; gap: 14px; font-size: 13px; color: var(--muted); }
-    .user-badge strong { color: #fff; }
-
-    .btn { background: var(--acc); color: #fff; border: none; padding: 8px 14px; border-radius: 8px; font-family: inherit; font-weight: 700; font-size: 12px; cursor: pointer; transition: 0.2s; }
-    .btn:hover { opacity: 0.9; }
-    .btn.outline { background: transparent; border: 1px solid var(--brd); color: var(--txt); }
-    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
-
-    #main-screen { display: none; flex-direction: column; height: 100vh; height: 100dvh; }
+    #main-screen { display: none; position: relative; flex-direction: column; height: 100vh; height: 100dvh; }
     #app-layout { display: flex; flex: 1; min-height: 0; }
 
-    #sidebar {
-      width: 280px; background: var(--surf); border-right: 1px solid var(--brd);
-      display: flex; flex-direction: column; overflow: hidden;
+    /* Barra de búsqueda flotante */
+    .hdr {
+      position: absolute; top: 12px; left: 12px; width: calc(var(--panel) - 24px); height: 48px; z-index: 1000;
+      background: var(--surf); border-radius: 24px; box-shadow: var(--shad);
+      display: flex; align-items: center; gap: 4px; padding: 0 8px 0 6px;
     }
-    .sidebar-section { padding: 14px 16px; border-bottom: 1px solid var(--brd); }
-    .sidebar-title { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); font-weight: 700; margin-bottom: 8px; }
+    .hdr-icono {
+      width: 40px; height: 40px; border: none; border-radius: 50%; background: transparent; color: var(--muted);
+      font-size: 17px; cursor: pointer; flex-shrink: 0; display: flex; align-items: center; justify-content: center;
+    }
+    .hdr-icono:hover { background: #f1f3f4; }
+    #btn-toggle-sidebar { display: none; } /* en PC la lista está siempre a la vista */
+    #buscar { padding-left: 14px; }
+    #buscar { flex: 1; min-width: 0; border: none; outline: none; background: transparent; color: var(--txt); font-family: inherit; font-size: 16px; }
+    #buscar::placeholder { color: var(--muted); opacity: 1; }
+    #btn-cuenta { width: 32px; height: 32px; border: none; border-radius: 50%; background: var(--acc); color: #fff; font-size: 15px; font-weight: 500; cursor: pointer; flex-shrink: 0; }
+    #menu-cuenta {
+      display: none; position: absolute; top: 56px; right: 0; min-width: 220px; padding: 16px;
+      background: var(--surf); border-radius: 16px; box-shadow: var(--shad); font-size: 14px; color: var(--muted);
+    }
+    #menu-cuenta.abierto { display: block; }
+    #menu-cuenta strong { color: var(--txt); font-weight: 500; }
+    #menu-cuenta .btn { width: 100%; margin-top: 14px; }
 
+    .btn { background: var(--acc); color: #fff; border: none; padding: 9px 16px; border-radius: 18px; font-weight: 500; font-size: 13px; cursor: pointer; }
+    .btn:hover { filter: brightness(0.96); }
+    .btn.outline { background: #fff; border: 1px solid var(--brd); color: var(--acc); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    /* Botones redondeados de estado, sobre el mapa */
+    #kpi-bar {
+      display: none; position: absolute; top: 18px; left: calc(var(--panel) + 16px); right: 12px; z-index: 900;
+      gap: 8px; pointer-events: none;
+    }
+    .kpi-card {
+      pointer-events: auto; height: 36px; padding: 0 14px; border: none; border-radius: 18px; flex-shrink: 0;
+      background: var(--surf); color: var(--txt); box-shadow: var(--shad); font-size: 14px; font-weight: 500;
+      display: flex; align-items: center; gap: 8px; white-space: nowrap;
+    }
+    .kpi-card .dot, .kpi-card i { flex-shrink: 0; }
+    .kpi-valor { font-weight: 700; }
+    .kpi-card.clickable { cursor: pointer; }
+    .kpi-card.clickable:hover { background: #f1f3f4; }
+    .kpi-card.activo, .kpi-card.clickable.activo:hover { background: #d2e3fc; color: #174ea6; }
+
+    /* Panel con la lista */
+    #sidebar { width: var(--panel); flex-shrink: 0; background: var(--surf); box-shadow: 0 0 6px rgba(60,64,67,0.35); display: flex; flex-direction: column; overflow: hidden; padding-top: 72px; z-index: 1; }
+    #manija { display: none; }
+    .sidebar-section { padding: 10px 20px 14px; border-bottom: 1px solid var(--brd); }
+    .sidebar-title { font-size: 15px; color: var(--txt); font-weight: 500; }
+    .fila-recorrido { display: flex; gap: 8px; margin-top: 8px; }
+    .fila-recorrido .btn { flex-shrink: 0; }
     .sidebar-section input[type="date"] {
-      width: 100%; background: #0f172a; border: 1px solid var(--brd); padding: 8px; border-radius: 6px;
-      color: #fff; font-family: inherit; font-size: 12px; outline: none;
+      flex: 1; min-width: 0; background: #fff; border: 1px solid var(--brd); padding: 8px 12px; border-radius: 18px;
+      color: var(--txt); font-family: inherit; font-size: 14px; outline: none; color-scheme: light;
     }
-    .sidebar-hint { font-size: 10.5px; color: var(--muted); margin-top: 6px; line-height: 1.4; }
+    .sidebar-section input[type="date"]:focus { border-color: var(--acc); }
+    .sidebar-hint { font-size: 12px; color: var(--muted); margin-top: 8px; line-height: 1.4; }
+    .fila-titulo { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; border-bottom: none; padding-bottom: 6px; }
+    #ultima-actualizacion { font-size: 12px; color: var(--muted); white-space: nowrap; }
 
-    #lista-promotores { flex: 1; overflow-y: auto; }
-    .prom-item {
-      padding: 10px 16px; border-bottom: 1px solid rgba(51,65,85,0.5); cursor: pointer;
-      display: flex; align-items: center; gap: 8px; font-size: 12px; transition: background 0.15s;
-    }
-    .prom-item:hover { background: rgba(255,255,255,0.05); }
-    .prom-item.selected { background: rgba(27,95,168,0.3); }
-    .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
-    .dot.online { background: var(--green); box-shadow: 0 0 6px var(--green); }
-    .dot.offline { background: var(--red); box-shadow: 0 0 6px var(--red); }
-    .prom-item .nombre { font-weight: 700; flex: 1; }
-    .prom-item .hora { color: var(--muted); font-size: 10px; }
+    #lista-promotores { flex: 1; overflow-y: auto; overscroll-behavior: contain; }
+    .prom-item { padding: 11px 20px; border-bottom: 1px solid #f1f3f4; cursor: pointer; display: flex; align-items: center; gap: 14px; font-size: 14px; }
+    .prom-item:hover { background: #f8f9fa; }
+    .prom-item.selected { background: #e8f0fe; }
+    .prom-item.oculto { display: none; }
+    .prom-item .nombre { font-weight: 500; flex: 1; }
+    .prom-item .nombre > div + div { font-size: 12px !important; }
+    .prom-item .hora { color: var(--muted); font-size: 12px; }
+    #sin-resultados { display: none; padding: 18px 20px; font-size: 14px; color: var(--muted); }
+    .dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+    .dot.online { background: var(--green); }
+    .dot.offline { background: var(--red); }
+    .dot.apagado { background: #9aa0a6; }
 
     #map { flex: 1; height: 100%; width: 100%; }
 
     .leyenda {
-      position: absolute; bottom: 20px; left: 296px; z-index: 500;
-      background: rgba(15,23,42,0.9); border: 1px solid var(--brd); border-radius: 10px;
-      padding: 10px 14px; font-size: 11px; display: flex; gap: 14px; align-items: center;
-      flex-wrap: wrap; max-width: calc(100% - 360px);
+      position: absolute; bottom: 20px; left: 16px; z-index: 500; background: var(--surf); box-shadow: var(--shad);
+      border-radius: 12px; padding: 8px 12px; font-size: 12px; display: flex; gap: 6px 12px; align-items: center;
+      flex-wrap: wrap; max-width: calc(100% - 100px);
     }
     .leyenda-item { display: flex; align-items: center; gap: 6px; }
     .leyenda-dot { width: 10px; height: 10px; border-radius: 50%; }
 
-    .mapa-controles {
-      position: absolute; bottom: 90px; right: 12px; z-index: 500;
-      display: flex; flex-direction: column; gap: 10px;
-    }
+    .mapa-controles { position: absolute; bottom: 112px; right: 10px; z-index: 500; display: flex; flex-direction: column; gap: 10px; }
     .mapa-controles button {
-      width: 44px; height: 44px; border-radius: 50%; background: #fff; color: #0f172a;
-      border: none; box-shadow: 0 2px 8px rgba(0,0,0,0.4); font-size: 19px; cursor: pointer;
-      display: flex; align-items: center; justify-content: center; transition: transform 0.15s;
+      width: 44px; height: 44px; border-radius: 50%; background: #fff; color: var(--muted); border: none;
+      box-shadow: var(--shad); font-size: 18px; cursor: pointer; display: flex; align-items: center; justify-content: center;
     }
-    .mapa-controles button:hover { transform: scale(1.08); background: #f1f5f9; }
-    .mapa-controles button:active { transform: scale(0.95); }
+    .mapa-controles button:hover { filter: brightness(0.96); }
 
-    /* Login */
-    #login-screen { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
-    .login-card { background: var(--surf); border: 1px solid var(--brd); border-radius: 16px; padding: 32px; width: 100%; max-width: 380px; box-shadow: var(--shad); }
-    .login-card h1 { font-size: 20px; text-transform: uppercase; text-align: center; margin-bottom: 4px; }
-    .login-card p.sub { text-align: center; color: var(--muted); font-size: 12px; margin-bottom: 24px; }
-    .login-error { background: rgba(239,68,68,0.15); border: 1px solid var(--red); color: #fecaca; padding: 10px 12px; border-radius: 8px; font-size: 13px; margin-bottom: 16px; display: none; }
-    .form-group { margin-bottom: 16px; }
-    .form-group label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 1px; font-weight: 700; }
-    .form-group input { width: 100%; background: #0f172a; border: 1px solid var(--brd); padding: 12px; border-radius: 8px; color: #fff; font-family: inherit; font-weight: 600; outline: none; }
-    .form-group input:focus { border-color: var(--acc); }
-
-    .leaflet-popup-content-wrapper { background: var(--surf); color: var(--txt); border-radius: 10px; }
+    .leaflet-container { font-family: inherit; }
+    .leaflet-bar, .leaflet-touch .leaflet-bar { border: none; border-radius: 8px; box-shadow: var(--shad); overflow: hidden; }
+    .leaflet-bar a { color: var(--muted); }
+    .leaflet-popup-content-wrapper { background: var(--surf); color: var(--txt); border-radius: 12px; box-shadow: var(--shad); }
     .leaflet-popup-tip { background: var(--surf); }
-    .popup-nombre { font-weight: 800; font-size: 14px; margin-bottom: 4px; }
-    .popup-detalle { font-size: 12px; color: var(--muted); margin-bottom: 8px; line-height: 1.5; }
-    .popup-btn { background: var(--acc); color: #fff; border: none; padding: 6px 10px; border-radius: 6px; font-family: inherit; font-weight: 700; font-size: 11px; cursor: pointer; width: 100%; }
+    .popup-nombre { font-weight: 500; font-size: 16px; margin-bottom: 4px; }
+    .popup-detalle { font-size: 13px; color: var(--muted); margin-bottom: 10px; line-height: 1.5; }
+    .popup-btn { background: var(--acc); color: #fff; border: none; padding: 9px 12px; border-radius: 18px; font-weight: 500; font-size: 13px; cursor: pointer; width: 100%; }
 
-    #sidebar-backdrop {
-      display: none; position: fixed; top: var(--hdr-h, 57px); left: 0; right: 0; bottom: 0;
-      background: rgba(0,0,0,0.5); z-index: 900;
-    }
+    #sidebar-backdrop { display: none; position: absolute; inset: 0; background: rgba(32,33,36,0.2); z-index: 940; }
 
-    #kpi-bar {
-      display: none; gap: 10px; padding: 10px 20px; background: rgba(15,23,42,0.6);
-      border-bottom: 1px solid var(--brd); flex-wrap: wrap;
-    }
-    .kpi-card {
-      background: var(--surf); border: 1px solid var(--brd); border-radius: 10px;
-      padding: 8px 16px; display: flex; align-items: baseline; gap: 8px; min-width: 140px;
-    }
-    .kpi-valor { font-size: 20px; font-weight: 800; color: #fff; }
-    .kpi-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; font-weight: 700; }
-    .kpi-card.clickable { cursor: pointer; transition: transform .15s; }
-    .kpi-card.clickable:hover { transform: translateY(-1px); }
-    .kpi-card.activo { outline: 2px solid #f59e0b; outline-offset: -2px; }
-
-    /* ============== RESPONSIVE (celulares) ============== */
+    /* ============== CELULARES ============== */
     @media (max-width: 820px) {
-      .hdr { padding: 10px 12px; flex-wrap: wrap; gap: 6px; }
-      .hdr h1 { font-size: 14px; }
-      .hdr h1 span { display: none; } /* ocultamos el subtítulo para ganar espacio */
-      .user-badge { gap: 8px; font-size: 11px; }
-      .solo-desktop { display: none; } /* ocultamos "Actualizado hh:mm" para ganar espacio */
+      .hdr { left: 12px; right: 12px; width: auto; }
+      #btn-toggle-sidebar { display: flex; }
+      #buscar { padding-left: 0; }
+      #kpi-bar { top: 70px; left: 0; right: 0; padding: 2px 12px 8px; overflow-x: auto; scrollbar-width: none; pointer-events: auto; }
+      #kpi-bar::-webkit-scrollbar { display: none; }
 
-      .btn-hamburguesa { display: inline-flex !important; }
-
+      /* La lista sube desde abajo y deja el mapa a la vista */
       #sidebar {
-        position: fixed; top: var(--hdr-h, 57px); left: 0; bottom: 0; z-index: 950;
-        transform: translateX(-100%); transition: transform 0.25s ease;
-        width: 82vw; max-width: 320px; box-shadow: 4px 0 20px rgba(0,0,0,0.5);
+        position: absolute; left: 0; right: 0; bottom: 0; width: auto; height: 62%; padding-top: 0; z-index: 950;
+        border-radius: 20px 20px 0 0; transform: translateY(105%); visibility: hidden;
+        transition: transform 0.25s ease, visibility 0.25s;
       }
-      #sidebar.abierto { transform: translateX(0); }
+      #sidebar.abierto { transform: translateY(0); visibility: visible; }
+      /* Buscando: ocupa todo el alto, porque el teclado tapa la mitad de abajo */
+      #sidebar.buscando { height: calc(100% - 72px); }
+      #sidebar.buscando .seccion-recorrido { display: none; }
       #sidebar-backdrop.abierto { display: block; }
+      #manija { display: flex; justify-content: center; align-items: center; width: 100%; height: 26px; border: none; background: transparent; flex-shrink: 0; cursor: pointer; touch-action: none; }
+      #manija::before { content: ''; width: 36px; height: 4px; border-radius: 2px; background: #bdc1c6; }
+      .sidebar-section { padding-top: 4px; }
+      .fila-titulo { padding-top: 12px; }
 
-      #map { width: 100%; }
-      .leyenda { left: 12px; bottom: 12px; font-size: 10px; padding: 8px 10px; gap: 10px; }
-      .mapa-controles { bottom: 70px; right: 10px; gap: 8px; }
-      .mapa-controles button { width: 40px; height: 40px; font-size: 17px; }
-
-      /* Objetivos táctiles más grandes */
-      .prom-item { padding: 14px 16px; font-size: 13px; }
-      .btn { padding: 12px 16px; font-size: 13px; }
-      .sidebar-section input[type="date"] { padding: 12px; font-size: 14px; }
-      .popup-btn { padding: 10px 12px; font-size: 13px; }
-      .login-card { padding: 24px; }
-      .form-group input { padding: 14px; font-size: 15px; } /* evita zoom automático de iOS en inputs */
+      .leyenda { left: 10px; bottom: 24px; font-size: 11px; max-width: calc(100% - 80px); }
+      .leaflet-control-zoom { display: none; } /* en el celular se usa con dos dedos */
+      .mapa-controles { bottom: 32px; }
+      .mapa-controles button { width: 48px; height: 48px; }
+      .prom-item { padding: 13px 20px; }
     }
+    @media (prefers-reduced-motion: reduce) { #sidebar { transition: none; } }
   </style>
 </head>
 <body>
@@ -163,49 +172,48 @@
   <!-- ============== APP PRINCIPAL ============== -->
   <div id="main-screen" style="display:none;">
     <div class="hdr">
-      <div style="display:flex; align-items:center; gap:10px;">
-        <button class="btn outline btn-hamburguesa" id="btn-toggle-sidebar" style="display:none; padding:8px 10px; font-size:16px;"><i class="fa-solid fa-bars"></i></button>
-        <h1>MAPA EN VIVO <span>| Supervisión EMCALA</span></h1>
-      </div>
-      <div class="user-badge">
-        <span id="ultima-actualizacion" class="solo-desktop"></span>
+      <button class="hdr-icono" id="btn-toggle-sidebar" aria-label="Abrir la lista"><i class="fa-solid fa-bars"></i></button>
+      <input type="search" id="buscar" placeholder="Buscar promotor" aria-label="Buscar promotor" autocomplete="off">
+      <button id="btn-cuenta" aria-label="Mi cuenta">·</button>
+      <div id="menu-cuenta">
         <span id="user-badge-text"></span>
-        <button class="btn outline" style="padding:6px 10px; font-size:11px;" onclick="cerrarSesion()">Cerrar sesión</button>
+        <button class="btn outline" onclick="cerrarSesion()">Cerrar sesión</button>
       </div>
     </div>
 
     <div id="kpi-bar" style="display:none;">
+      <button class="kpi-card clickable" id="kpi-card-conectados" title="Ver promotores conectados">
+        <span class="dot online"></span><span><span class="kpi-valor" id="kpi-promotores">0</span> conectados</span>
+      </button>
+      <button class="kpi-card clickable" id="kpi-card-desconectados" title="Ver promotores desconectados">
+        <span class="dot offline"></span><span><span class="kpi-valor" id="kpi-desconectados">0</span> desconectados</span>
+      </button>
+      <button class="kpi-card clickable" id="kpi-card-supervisores" title="Ver supervisores">
+        <i class="fa-solid fa-star" style="color:#f59e0b;"></i><span><span class="kpi-valor" id="kpi-supervisores">0</span> supervisores</span>
+      </button>
       <div class="kpi-card">
-        <div class="kpi-valor" id="kpi-promotores">0</div>
-        <div class="kpi-label">Promotores conectados</div>
-      </div>
-      <div class="kpi-card clickable" id="kpi-card-desconectados" title="Ver promotores desconectados">
-        <div class="kpi-valor" id="kpi-desconectados" style="color:#f87171;">0</div>
-        <div class="kpi-label">Promotores desconectados</div>
-      </div>
-      <div class="kpi-card clickable" id="kpi-card-supervisores" title="Ver supervisores">
-        <div class="kpi-valor" id="kpi-supervisores">0</div>
-        <div class="kpi-label">Supervisores</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-valor" id="kpi-bdr">0</div>
-        <div class="kpi-label">BDR conectado</div>
+        <span class="dot apagado" id="kpi-bdr-dot"></span><span id="kpi-bdr">BDR</span>
       </div>
     </div>
 
     <div id="sidebar-backdrop" onclick="toggleSidebar(false)"></div>
     <div id="app-layout">
       <div id="sidebar">
-        <div class="sidebar-section">
+        <button id="manija" aria-label="Cerrar la lista"></button>
+        <div class="sidebar-section seccion-recorrido">
           <div class="sidebar-title">Recorrido histórico</div>
-          <input type="date" id="fecha-recorrido">
-          <div class="sidebar-hint">Elegí la fecha y después tocá a un promotor o supervisor para ver su recorrido en el mapa.</div>
-          <button class="btn outline" style="width:100%; margin-top:8px; font-size:11px;" onclick="cerrarRecorrido()">Ocultar recorrido</button>
+          <div class="fila-recorrido">
+            <input type="date" id="fecha-recorrido" aria-label="Fecha del recorrido">
+            <button class="btn outline" onclick="cerrarRecorrido()">Ocultar recorrido</button>
+          </div>
+          <div class="sidebar-hint">Elegí la fecha y después tocá a un promotor o supervisor.</div>
         </div>
-        <div class="sidebar-section" style="border-bottom:none; padding-bottom:6px;">
+        <div class="sidebar-section fila-titulo">
           <div class="sidebar-title" id="titulo-lista">Promotores</div>
+          <span id="ultima-actualizacion"></span>
         </div>
         <div id="lista-promotores"></div>
+        <div id="sin-resultados">No hay nadie con ese nombre en esta lista.</div>
       </div>
       <!-- isolation: los controles de Leaflet (z-index 1000) quedan dentro del mapa y no tapan el menú -->
       <div style="position: relative; flex: 1; isolation: isolate;">
@@ -266,6 +274,7 @@
     const PLANIFICADOR_URL = 'https://script.google.com/macros/s/AKfycbzePqSmRPZhZJ9LPg6dWr50lf_uGvX8Tt09hbwqKiYJVOa8jt85lyGKRReZ-c_OxMcAcg/exec';
     let modoSupervisores = false;       // solo auditor: vista de supervisores
     let modoDesconectados = false;      // solo auditor: lista de promotores desconectados
+    let modoConectados = false;    // lista solo con los promotores conectados
     let supervisorSeleccionado = null;  // login del supervisor elegido en esa vista
 
     // Suralnor - Av. Constitución 2270, Manuel Alberti, Buenos Aires
@@ -286,14 +295,60 @@
       const abrir = typeof forzarEstado === 'boolean' ? forzarEstado : !sidebar.classList.contains('abierto');
       sidebar.classList.toggle('abierto', abrir);
       backdrop.classList.toggle('abierto', abrir);
+      if (!abrir) {
+        // Al cerrar se limpia la búsqueda, para no encontrar después la lista recortada
+        sidebar.classList.remove('buscando');
+        const buscar = document.getElementById('buscar');
+        buscar.blur();
+        if (buscar.value) { buscar.value = ''; aplicarBusqueda(); }
+      }
     }
     document.getElementById('btn-toggle-sidebar').addEventListener('click', () => toggleSidebar());
 
-    // El encabezado cambia de alto (en celular ocupa dos renglones): el menú arranca justo debajo
-    const hdrEl = document.querySelector('.hdr');
-    new ResizeObserver(() => {
-      if (hdrEl.offsetHeight) document.documentElement.style.setProperty('--hdr-h', hdrEl.offsetHeight + 'px');
-    }).observe(hdrEl);
+    // Manija de la lista en celular: se cierra tocándola o deslizándola hacia abajo
+    const manija = document.getElementById('manija');
+    let manijaY = null;
+    manija.addEventListener('click', () => toggleSidebar(false));
+    manija.addEventListener('touchstart', (e) => { manijaY = e.touches[0].clientY; }, { passive: true });
+    manija.addEventListener('touchend', (e) => {
+      if (manijaY !== null && e.changedTouches[0].clientY - manijaY > 40) toggleSidebar(false);
+      manijaY = null;
+    });
+
+    // Menú de la cuenta
+    const menuCuenta = document.getElementById('menu-cuenta');
+    document.getElementById('btn-cuenta').addEventListener('click', (e) => {
+      e.stopPropagation();
+      menuCuenta.classList.toggle('abierto');
+    });
+    document.addEventListener('click', (e) => { if (!menuCuenta.contains(e.target)) menuCuenta.classList.remove('abierto'); });
+
+    // Buscador: filtra por nombre la lista que esté a la vista (todos, conectados, desconectados o supervisores)
+    const inputBuscar = document.getElementById('buscar');
+    const sinTildes = (t) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
+    function aplicarBusqueda() {
+      const palabras = sinTildes(inputBuscar.value).split(/\s+/).filter(Boolean);
+      const filas = [...document.querySelectorAll('#lista-promotores .prom-item')];
+      filas.forEach((f) => {
+        const texto = sinTildes((f.querySelector('.nombre') || f).textContent);
+        f.classList.toggle('oculto', !palabras.every((w) => texto.includes(w)));
+      });
+      document.getElementById('sin-resultados').style.display =
+        palabras.length && filas.every((f) => f.classList.contains('oculto')) ? 'block' : 'none';
+    }
+    inputBuscar.addEventListener('input', aplicarBusqueda);
+    inputBuscar.addEventListener('focus', () => {
+      if (!esMobile()) return;
+      toggleSidebar(true);
+      document.getElementById('sidebar').classList.add('buscando');
+    });
+    // La lista se redibuja sola con cada actualización: se vuelve a filtrar
+    new MutationObserver(aplicarBusqueda).observe(document.getElementById('lista-promotores'), { childList: true });
+
+    // Márgenes al encuadrar el mapa: arriba están el buscador y los botones
+    function margenesMapa() {
+      return { paddingTopLeft: [40, esMobile() ? 130 : 70], paddingBottomRight: [60, 60] };
+    }
 
     function esMobile() {
       return window.matchMedia('(max-width: 820px)').matches;
@@ -345,6 +400,8 @@
       miUsuario = emailToUsuario(email); // ej. SDVKT20: es el mismo usuario con el que transmite su GPS
       document.getElementById('user-badge-text').innerHTML =
         `<strong>${esc(perfil.nombre)}</strong> (${esc(emailToUsuario(email))})`;
+
+      document.getElementById('btn-cuenta').textContent = (perfil.nombre || '?').trim().charAt(0).toUpperCase();
 
       document.getElementById('titulo-lista').textContent =
         perfil.rol === 'auditor' ? 'Todos los promotores' : 'Mis promotores';
@@ -400,6 +457,9 @@
     // ==========================================================
     function inicializarMapa() {
       map = L.map('map').setView([-34.45, -58.75], 12);
+      map.zoomControl.setPosition('bottomright');
+      // Que los globos no queden tapados por el buscador y los botones
+      L.Popup.mergeOptions({ autoPanPaddingTopLeft: [10, esMobile() ? 125 : 65], autoPanPaddingBottomRight: [10, 10] });
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         attribution: '&copy; OpenStreetMap contributors',
         maxZoom: 19
@@ -663,7 +723,8 @@
       document.getElementById('kpi-promotores').textContent = conectadosConSupervisor;
       document.getElementById('kpi-desconectados').textContent = desconectadosConSupervisor;
       document.getElementById('kpi-supervisores').textContent = supervisoresDistintos.size;
-      document.getElementById('kpi-bdr').textContent = bdrConectado;
+      document.getElementById('kpi-bdr').textContent = bdrConectado ? 'BDR conectado' : 'BDR desconectado';
+      document.getElementById('kpi-bdr-dot').className = 'dot ' + (bdrConectado ? 'online' : 'apagado');
     }
 
     function itemVisible(item) {
@@ -829,7 +890,7 @@
       });
       if (filas.length) {
         dejarDeSeguirme();
-        map.fitBounds(L.latLngBounds(filas.map((f) => [f.lat, f.lng])), { padding: [40, 40] });
+        map.fitBounds(L.latLngBounds(filas.map((f) => [f.lat, f.lng])), margenesMapa());
       }
       const base = filas.length ? `${nombre}: ${filas.length} clientes del ${dia}` : `${nombre}: sin clientes del ${dia}`;
       titulo.textContent = base + (filas.length ? ' · consultando compras...' : '');
@@ -935,13 +996,18 @@
       // ahora mismo NO están online (para que se note que están offline)
       let nombresBase;
       if (perfilActual.rol === 'auditor') {
-        nombresBase = listaPromotoresCompleta.map((p) => p.nombre);
+        // Conectados: mismo criterio que el contador (sin BDR ni MAYO)
+        const enLinea = new Set(visibles.map((v) => v.nombre));
+        nombresBase = listaPromotoresCompleta
+          .filter((p) => !modoConectados || (esSupervisorReal(p.supervisor_login) && enLinea.has(p.nombre)))
+          .map((p) => p.nombre);
+        if (modoConectados && !promotorClientesDia) document.getElementById('titulo-lista').textContent = `Promotores conectados (${nombresBase.length})`;
       } else {
         nombresBase = [...(perfilActual.promotores_a_cargo || [])];
       }
       // Por las dudas, si alguien aparece online pero no estaba en la lista base, lo agregamos igual
       visibles.forEach((v) => {
-        if (!nombresBase.includes(v.nombre)) nombresBase.push(v.nombre);
+        if (!modoConectados && !nombresBase.includes(v.nombre)) nombresBase.push(v.nombre);
       });
 
       nombresBase.sort();
@@ -994,8 +1060,27 @@
         .sort((a, b) => a.nombre.localeCompare(b.nombre));
     }
 
+    function apagarModoConectados() {
+      modoConectados = false;
+      document.getElementById('kpi-card-conectados').classList.remove('activo');
+    }
+
+    function toggleModoConectados() {
+      if (!perfilActual || perfilActual.rol !== 'auditor') return;
+      const prender = !modoConectados;
+      if (modoSupervisores) toggleModoSupervisores(); // una vista a la vez
+      if (modoDesconectados) toggleModoDesconectados();
+      modoConectados = prender;
+      document.getElementById('kpi-card-conectados').classList.toggle('activo', prender);
+      document.getElementById('titulo-lista').textContent = TITULO_LISTA_BASE;
+      renderizarListaLateral();
+      if (prender && esMobile()) toggleSidebar(true);
+    }
+    document.getElementById('kpi-card-conectados').addEventListener('click', toggleModoConectados);
+
     function toggleModoDesconectados() {
       if (!perfilActual || perfilActual.rol !== 'auditor') return;
+      apagarModoConectados();
       modoDesconectados = !modoDesconectados;
       if (modoDesconectados && modoSupervisores) toggleModoSupervisores(); // una vista a la vez
       document.getElementById('kpi-card-desconectados').classList.toggle('activo', modoDesconectados);
@@ -1027,7 +1112,7 @@
           <div class="nombre">
             <div>${esc(p.nombre)}</div>
             <div style="font-size:10px; color:${color}; font-weight:600; margin-top:2px;">${esc(p.supervisor_nombre || '')}</div>
-            <div style="font-size:10px; color:${alerta ? '#f87171' : 'var(--muted)'}; font-weight:500; margin-top:2px;">${detalle}</div>
+            <div style="font-size:10px; color:${alerta ? 'var(--red)' : 'var(--muted)'}; font-weight:500; margin-top:2px;">${detalle}</div>
           </div>
         `;
         div.onclick = () => {
@@ -1044,6 +1129,7 @@
 
     function toggleModoSupervisores() {
       if (!perfilActual || perfilActual.rol !== 'auditor') return;
+      apagarModoConectados();
       if (!modoSupervisores && modoDesconectados) {  // una vista a la vez
         modoDesconectados = false;
         document.getElementById('kpi-card-desconectados').classList.remove('activo');
@@ -1112,7 +1198,7 @@
       if (supervisorSeleccionado) {
         const titulo = document.createElement('div');
         titulo.className = 'sidebar-title';
-        titulo.style.padding = '12px 16px 4px';
+        titulo.style.padding = '14px 20px 6px';
         titulo.textContent = 'Promotores de ' + (porLogin.get(supervisorSeleccionado) || supervisorSeleccionado);
         cont.appendChild(titulo);
 
@@ -1164,7 +1250,7 @@
           .filter(itemVisible)
           .filter((i) => i.lat != null && i.lng != null)
           .map((i) => [i.lat, i.lng]);
-        if (puntos.length) { dejarDeSeguirme(); map.fitBounds(puntos, { padding: [40, 40] }); }
+        if (puntos.length) { dejarDeSeguirme(); map.fitBounds(puntos, margenesMapa()); }
       }
     }
 
@@ -1259,7 +1345,7 @@
         .bindTooltip('Última posición · ' + horaCorta(limpios[limpios.length - 1].registrado_en)).addTo(capaRecorrido);
 
       dejarDeSeguirme();
-      map.fitBounds(puntos, { padding: [40, 40] });
+      map.fitBounds(puntos, margenesMapa());
     }
 
     // Descarta puntos GPS imposibles: si llegar a un punto (y salir de él) implica más de 60 km/h,
