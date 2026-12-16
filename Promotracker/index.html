@@ -797,9 +797,26 @@
       if (marker && item) {
         marker._popupHtml = cuadroPromotor(item);
         marker.setPopupContent(marker._popupHtml);
+        acomodarCuadro(marker);
       } else if (cuadroSinMarcador) {
         cuadroSinMarcador.setContent(cuadroPromotor(listaPromotoresCompleta.find((p) => p.nombre === nombre) || { nombre }));
       }
+    }
+
+    // El cuadro crece al llegar los datos y el mapa se mueve al encuadrar la ruta: cuando todo se aquieta,
+    // se corre el mapa lo justo para que el cuadro no quede debajo del buscador y los botones
+    let esperaCuadro = null;
+    function acomodarCuadro(marker) {
+      clearTimeout(esperaCuadro);
+      esperaCuadro = setTimeout(() => {
+        if (!marker.isPopupOpen()) return;
+        const caja = marker.getPopup().getElement();
+        const lado = caja.offsetWidth / 2 + 10;
+        map.panInside(marker.getLatLng(), {
+          paddingTopLeft: [lado, caja.offsetHeight + (esMobile() ? 148 : 90)],
+          paddingBottomRight: [lado, 30]
+        });
+      }, 450);
     }
 
     function hoyArgentina() {
