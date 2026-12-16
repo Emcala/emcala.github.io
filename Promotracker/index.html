@@ -759,6 +759,15 @@
       const ver = (v) => (v === undefined ? 'consultando...' : esc(v || '-'));
       // Hoy: la hora que informa Axum. Otro día: lo que quedó en el historial GPS.
       const fin = esHoy ? (item.hora || item.ultimaVezVisto || '') : r.fin;
+      // El inicio es cuando el sistema vio la primera señal (hasta 5 min después de la hora real de Axum).
+      // Si la última señal es anterior a eso, es la misma señal: vale la hora de Axum para las dos.
+      const minutos = (h) => {
+        const m = /^(\d+):(\d+)\s*([AP])M$/i.exec(String(h || '').trim());
+        return m ? (m[1] % 12 + (m[3].toUpperCase() === 'P' ? 12 : 0)) * 60 + Number(m[2]) : null;
+      };
+      const mismaSenal = esHoy && r.inicio && minutos(fin) !== null && minutos(fin) <= minutos(r.inicio);
+      const inicio = mismaSenal ? fin : r.inicio;
+      const unaSola = mismaSenal && r.lecturas >= 3; // con menos, puede que recién esté arrancando
       // Axum solo informa los visitados de hoy
       const visitados = esHoy && item.clientesVisitadosHoy != null
         ? Number(item.clientesVisitadosHoy) + (item.totalClientesHoy != null ? ' de ' + Number(item.totalClientesHoy) : '') : '-';
@@ -767,8 +776,9 @@
         <div class="popup-supervisor" style="color:${obtenerColorSupervisor(item.supervisor_nombre, item.supervisor_login)};">${esc(item.supervisor_nombre || '')}</div>
         <div class="popup-detalle">
           Canal: ${esc(item.canal || '-')}<br>
-          Inicio de jornada: ${ver(r.inicio)}<br>
+          Inicio de jornada: ${ver(inicio)}<br>
           Fin de jornada: ${ver(fin)}<br>
+          ${unaSola ? '<strong style="color:var(--red);">⚠ Transmitió una sola vez en el día</strong><br>' : ''}
           ${esHoy && item.minutosSinTransmitir >= 40 ? `<strong style="color:var(--red);">⚠ Sin transmitir hace ${Number(item.minutosSinTransmitir)} min</strong><br>` : ''}
           Clientes visitados: <strong>${visitados}</strong><br>
           Clientes con compra: <strong>${ver(r.compra)}</strong><br>
@@ -803,13 +813,17 @@
       }).replace(/\s/g, ' ');
     }
 
-    // Inicio = primera señal del día. Fin = cuándo llegó a su última posición: si el celular dejó de
-    // transmitir, el historial repite el mismo punto hasta el final y esas repeticiones no cuentan.
+    // Inicio = primera señal del día. Fin (para días anteriores) = última posición. Si al final del día el
+    // punto se repite, no se sabe si siguió transmitiendo quieto o si se cortó: se aclara que es el último movimiento.
     function jornadaDesdeGps(filas) {
-      if (!filas.length) return { inicio: '', fin: '' };
-      let i = filas.length - 1;
+      if (!filas.length) return { inicio: '', fin: '', lecturas: 0 };
+      const ultima = filas.length - 1;
+      let i = ultima;
       while (i > 0 && filas[i - 1].lat === filas[i].lat && filas[i - 1].lng === filas[i].lng) i--;
-      return { inicio: horaAmPm(filas[0].registrado_en), fin: horaAmPm(filas[i].registrado_en) };
+      const fin = i === ultima ? horaAmPm(filas[i].registrado_en)
+        : i === 0 ? 'sin movimiento en el día'
+        : horaAmPm(filas[i].registrado_en) + ' (último movimiento)';
+      return { inicio: horaAmPm(filas[0].registrado_en), fin, lecturas: filas.length };
     }
 
     function renderizarMarcadores() {
