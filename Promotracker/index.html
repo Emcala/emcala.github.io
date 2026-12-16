@@ -272,6 +272,9 @@
     const DISTRI_COORDS = [-34.4253947, -58.7779553];
     let marcadorUbicacion = null;
     let circuloPrecision = null;
+    let vigiaUbicacion = null; // id de watchPosition mientras mi ubicación está activa
+    let miPosicion = null;     // última lectura aceptada { punto, precision, t }
+    let seguirme = false;      // el mapa se mueve conmigo
     let marcadorDistri = null;
 
     // ==========================================================
@@ -413,37 +416,88 @@
       }).addTo(map).bindPopup('<div class="popup-nombre">Suralnor</div><div class="popup-detalle">Av. Constitución 2270</div>');
 
       document.getElementById('btn-mi-ubicacion').addEventListener('click', mostrarMiUbicacion);
+      map.on('dragstart', dejarDeSeguirme); // si muevo el mapa a mano, no me lo devuelve
       document.getElementById('btn-centrar-distri').addEventListener('click', centrarEnDistri);
     }
 
+    // Mi ubicación en vivo. Botón: 1er toque = mostrar y seguirme; si moví el mapa = volver a centrarme;
+    // si ya me está siguiendo = apagar.
     function mostrarMiUbicacion() {
       if (!navigator.geolocation) {
         alert('Tu navegador no soporta geolocalización.');
         return;
       }
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          const { latitude, longitude, accuracy } = pos.coords;
-          if (marcadorUbicacion) map.removeLayer(marcadorUbicacion);
-          if (circuloPrecision) map.removeLayer(circuloPrecision);
+      if (vigiaUbicacion !== null) {
+        if (seguirme) { apagarMiUbicacion(); return; }
+        seguirme = true;
+        if (miPosicion) map.setView(miPosicion.punto, Math.max(map.getZoom(), 16));
+        pintarBotonUbicacion();
+        return;
+      }
+      seguirme = true;
+      vigiaUbicacion = navigator.geolocation.watchPosition(recibirUbicacion, (err) => {
+        // Sin señal por un rato: se sigue intentando. Solo se corta si no hay permiso.
+        if (err.code === err.PERMISSION_DENIED) {
+          apagarMiUbicacion();
+          alert('No se pudo obtener tu ubicación: el permiso está bloqueado en el navegador.');
+        } else if (!miPosicion) {
+          avisoMapa('Buscando señal de GPS...');
+        }
+      }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+      pintarBotonUbicacion();
+    }
 
-          circuloPrecision = L.circle([latitude, longitude], {
-            radius: accuracy, color: '#38bdf8', fillColor: '#38bdf8', fillOpacity: 0.15, weight: 1
-          }).addTo(map);
-          marcadorUbicacion = L.circleMarker([latitude, longitude], {
-            radius: 8, color: '#fff', weight: 3, fillColor: '#2563eb', fillOpacity: 1
-          }).addTo(map);
+    function recibirUbicacion(pos) {
+      const { latitude, longitude, accuracy } = pos.coords;
+      const ahora = Date.now();
+      // Lectura mucho peor que la actual (salto a antena/WiFi): se ignora, salvo que la buena ya sea vieja
+      if (miPosicion && accuracy > 50 && accuracy > miPosicion.precision * 2 && ahora - miPosicion.t < 20000) return;
 
-          map.setView([latitude, longitude], 16);
-        },
-        (err) => {
-          alert('No se pudo obtener tu ubicación: ' + err.message);
-        },
-        { enableHighAccuracy: true, timeout: 10000 }
-      );
+      const primera = !miPosicion;
+      const punto = [latitude, longitude];
+      miPosicion = { punto, precision: accuracy, t: ahora };
+      if (primera) {
+        circuloPrecision = L.circle(punto, {
+          radius: accuracy, color: '#38bdf8', fillColor: '#38bdf8', fillOpacity: 0.15, weight: 1, interactive: false
+        }).addTo(map);
+        marcadorUbicacion = L.circleMarker(punto, {
+          radius: 8, color: '#fff', weight: 3, fillColor: '#2563eb', fillOpacity: 1
+        }).addTo(map).bindTooltip('');
+      } else {
+        circuloPrecision.setLatLng(punto).setRadius(accuracy);
+        marcadorUbicacion.setLatLng(punto);
+      }
+      marcadorUbicacion.setTooltipContent(`Estás acá (margen de ${Math.round(accuracy)} m)`);
+      if (seguirme) {
+        if (primera) map.setView(punto, 17); else map.panTo(punto);
+      }
+    }
+
+    function dejarDeSeguirme() {
+      seguirme = false;
+      pintarBotonUbicacion();
+    }
+
+    function apagarMiUbicacion() {
+      if (vigiaUbicacion !== null) navigator.geolocation.clearWatch(vigiaUbicacion);
+      vigiaUbicacion = null;
+      miPosicion = null;
+      if (marcadorUbicacion) { map.removeLayer(marcadorUbicacion); marcadorUbicacion = null; }
+      if (circuloPrecision) { map.removeLayer(circuloPrecision); circuloPrecision = null; }
+      dejarDeSeguirme();
+    }
+
+    // Azul lleno = me sigue; ícono azul = activa pero moví el mapa; normal = apagada
+    function pintarBotonUbicacion() {
+      const btn = document.getElementById('btn-mi-ubicacion');
+      const activa = vigiaUbicacion !== null;
+      btn.style.background = activa && seguirme ? '#2563eb' : '';
+      btn.style.color = activa ? (seguirme ? '#fff' : '#2563eb') : '';
+      btn.title = !activa ? 'Mostrar mi ubicación' : (seguirme ? 'Apagar mi ubicación' : 'Volver a centrar en mí');
     }
 
     function centrarEnDistri() {
+      dejarDeSeguirme();
       map.setView(DISTRI_COORDS, 16);
       marcadorDistri.openPopup();
     }
@@ -774,6 +828,7 @@
         return m.addTo(capaClientesDia);
       });
       if (filas.length) {
+        dejarDeSeguirme();
         map.fitBounds(L.latLngBounds(filas.map((f) => [f.lat, f.lng])), { padding: [40, 40] });
       }
       const base = filas.length ? `${nombre}: ${filas.length} clientes del ${dia}` : `${nombre}: sin clientes del ${dia}`;
@@ -914,6 +969,7 @@
         `;
         div.onclick = () => {
           if (item) {
+            dejarDeSeguirme();
             map.setView([item.lat, item.lng], 15);
             marcadoresPromotores[nombre].openPopup();
           }
@@ -976,7 +1032,7 @@
         `;
         div.onclick = () => {
           const marker = marcadoresPromotores[p.nombre];
-          if (marker) { map.setView(marker.getLatLng(), 15); marker.openPopup(); }
+          if (marker) { dejarDeSeguirme(); map.setView(marker.getLatLng(), 15); marker.openPopup(); }
           seleccionarPromotor(p.nombre);
           if (esMobile()) toggleSidebar(false);
         };
@@ -1076,6 +1132,7 @@
           div.onclick = () => {
             const marker = marcadoresPromotores[nombre];
             if (marker) {
+              dejarDeSeguirme();
               map.setView(marker.getLatLng(), 15);
               marker.openPopup();
             }
@@ -1107,7 +1164,7 @@
           .filter(itemVisible)
           .filter((i) => i.lat != null && i.lng != null)
           .map((i) => [i.lat, i.lng]);
-        if (puntos.length) map.fitBounds(puntos, { padding: [40, 40] });
+        if (puntos.length) { dejarDeSeguirme(); map.fitBounds(puntos, { padding: [40, 40] }); }
       }
     }
 
@@ -1201,6 +1258,7 @@
       L.circleMarker(puntos[puntos.length - 1], { radius: 7, color: '#ef4444', weight: 2, fillOpacity: 1 })
         .bindTooltip('Última posición · ' + horaCorta(limpios[limpios.length - 1].registrado_en)).addTo(capaRecorrido);
 
+      dejarDeSeguirme();
       map.fitBounds(puntos, { padding: [40, 40] });
     }
 
