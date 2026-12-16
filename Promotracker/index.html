@@ -129,6 +129,7 @@
     .leaflet-popup-content-wrapper { background: var(--surf); color: var(--txt); border-radius: 12px; box-shadow: var(--shad); }
     .leaflet-popup-tip { background: var(--surf); }
     .popup-nombre { font-weight: 500; font-size: 16px; margin-bottom: 4px; }
+    .popup-supervisor { font-size: 13px; font-weight: 700; margin-bottom: 6px; }
     .popup-detalle { font-size: 13px; color: var(--muted); margin-bottom: 10px; line-height: 1.5; }
     .popup-btn { background: var(--acc); color: #fff; border: none; padding: 9px 12px; border-radius: 18px; font-weight: 500; font-size: 13px; cursor: pointer; width: 100%; }
 
@@ -746,6 +747,71 @@
       if (marker._popupHtml !== popupHtml) { marker.setPopupContent(popupHtml); marker._popupHtml = popupHtml; }
     }
 
+    // ---------- Cuadro del promotor ----------
+    // Datos del promotor tocado para el día elegido; se van completando a medida que llegan:
+    // { nombre, dia, inicio, fin, compra }  (undefined = todavía consultando)
+    let resumenDia = null;
+    let cuadroSinMarcador = null; // cuadro suelto para quien no transmitió y no tiene punto en el mapa
+
+    function cuadroPromotor(item) {
+      const r = resumenDia && resumenDia.nombre === item.nombre ? resumenDia : { dia: diaSeleccionado() };
+      const esHoy = r.dia === hoyArgentina();
+      const ver = (v) => (v === undefined ? 'consultando...' : esc(v || '-'));
+      // Hoy: la hora que informa Axum. Otro día: lo que quedó en el historial GPS.
+      const fin = esHoy ? (item.hora || item.ultimaVezVisto || '') : r.fin;
+      // Axum solo informa los visitados de hoy
+      const visitados = esHoy && item.clientesVisitadosHoy != null
+        ? Number(item.clientesVisitadosHoy) + (item.totalClientesHoy != null ? ' de ' + Number(item.totalClientesHoy) : '') : '-';
+      const conUbicacion = item.lat != null && item.lng != null;
+      return `<div class="popup-nombre">${esc(item.nombre)}</div>
+        <div class="popup-supervisor" style="color:${obtenerColorSupervisor(item.supervisor_nombre, item.supervisor_login)};">${esc(item.supervisor_nombre || '')}</div>
+        <div class="popup-detalle">
+          Canal: ${esc(item.canal || '-')}<br>
+          Inicio de jornada: ${ver(r.inicio)}<br>
+          Fin de jornada: ${ver(fin)}<br>
+          ${esHoy && item.minutosSinTransmitir >= 40 ? `<strong style="color:var(--red);">⚠ Sin transmitir hace ${Number(item.minutosSinTransmitir)} min</strong><br>` : ''}
+          Clientes visitados: <strong>${visitados}</strong><br>
+          Clientes con compra: <strong>${ver(r.compra)}</strong><br>
+          Fecha: ${esc(r.dia.split('-').reverse().join('/'))}
+        </div>
+        ${conUbicacion ? `<button class="popup-btn" onclick="verRecorrido('${escJsAttr(item.nombre)}')"><i class="fa-solid fa-route"></i> Ver recorrido</button>
+        <button class="popup-btn" style="margin-top:6px; background:#10b981;" onclick="abrirEnGoogleMaps(${Number(item.lat)}, ${Number(item.lng)})"><i class="fa-solid fa-car"></i> Cómo llegar</button>` : ''}`;
+    }
+
+    // Guarda datos del día en el cuadro, si sigue elegido el mismo promotor y la misma fecha
+    function completarCuadro(nombre, dia, datos) {
+      if (!resumenDia || resumenDia.nombre !== nombre || resumenDia.dia !== dia) return;
+      Object.assign(resumenDia, datos);
+      const marker = marcadoresPromotores[nombre];
+      const item = [...ultimasPosiciones, ...ultimosDesconectados].find((i) => i.tipo !== 'supervisor' && i.nombre === nombre);
+      if (marker && item) {
+        marker._popupHtml = cuadroPromotor(item);
+        marker.setPopupContent(marker._popupHtml);
+      } else if (cuadroSinMarcador) {
+        cuadroSinMarcador.setContent(cuadroPromotor(listaPromotoresCompleta.find((p) => p.nombre === nombre) || { nombre }));
+      }
+    }
+
+    function hoyArgentina() {
+      return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
+    }
+
+    // Hora como la informa Axum (3:54 PM)
+    function horaAmPm(ts) {
+      return new Date(ts).toLocaleTimeString('en-US', {
+        timeZone: 'America/Argentina/Buenos_Aires', hour: 'numeric', minute: '2-digit'
+      }).replace(/\s/g, ' ');
+    }
+
+    // Inicio = primera señal del día. Fin = cuándo llegó a su última posición: si el celular dejó de
+    // transmitir, el historial repite el mismo punto hasta el final y esas repeticiones no cuentan.
+    function jornadaDesdeGps(filas) {
+      if (!filas.length) return { inicio: '', fin: '' };
+      let i = filas.length - 1;
+      while (i > 0 && filas[i - 1].lat === filas[i].lat && filas[i - 1].lng === filas[i].lng) i--;
+      return { inicio: horaAmPm(filas[0].registrado_en), fin: horaAmPm(filas[i].registrado_en) };
+    }
+
     function renderizarMarcadores() {
       const visibles = ultimasPosiciones.filter(itemVisible);
       const nombresActuales = new Set();
@@ -756,16 +822,7 @@
         nombresActuales.add(clave);
 
         const popupHtml = item.tipo === 'promotor'
-          ? `<div class="popup-nombre">${esc(item.nombre)}</div>
-             <div class="popup-detalle">
-               Supervisor: ${esc(item.supervisor_nombre || '-')}<br>
-               Canal: ${esc(item.canal || '-')}<br>
-               Inicio de jornada: ${esc(item.horaInicio || '-')}<br>
-               Clientes visitados hoy: <strong>${Number(item.clientesVisitadosHoy) || 0}${item.totalClientesHoy != null ? ' de ' + Number(item.totalClientesHoy) : ''}</strong><br>
-               Última posición: ${esc(item.hora || '-')}
-             </div>
-             <button class="popup-btn" onclick="verRecorrido('${escJsAttr(item.nombre)}')"><i class="fa-solid fa-route"></i> Ver recorrido</button>
-             <button class="popup-btn" style="margin-top:6px; background:#10b981;" onclick="abrirEnGoogleMaps(${Number(item.lat)}, ${Number(item.lng)})"><i class="fa-solid fa-car"></i> Cómo llegar</button>`
+          ? cuadroPromotor(item)
           : `<div class="popup-nombre">Supervisor</div>
              <div class="popup-detalle">
                Usuario: ${esc(item.usuario || '-')}<br>
@@ -795,17 +852,7 @@
         nombresActuales.add(clave);
 
         const conAlerta = item.minutosSinTransmitir >= 40;
-        const popupHtml = `<div class="popup-nombre">${esc(item.nombre)}</div>
-             <div class="popup-detalle">
-               Supervisor: ${esc(item.supervisor_nombre || '-')}<br>
-               Canal: ${esc(item.canal || '-')}<br>
-               Inicio de jornada: ${esc(item.horaInicio || '-')}<br>
-               Clientes visitados hoy: <strong>${Number(item.clientesVisitadosHoy) || 0}${item.totalClientesHoy != null ? ' de ' + Number(item.totalClientesHoy) : ''}</strong><br>
-               ${conAlerta ? '<strong style="color:#ef4444;">⚠ Sin transmitir hace ' + Number(item.minutosSinTransmitir) + ' min</strong><br>' : ''}
-               Última posición conocida: ${esc(item.ultimaVezVisto || '-')}
-             </div>
-             <button class="popup-btn" onclick="verRecorrido('${escJsAttr(item.nombre)}')"><i class="fa-solid fa-route"></i> Ver recorrido</button>
-             <button class="popup-btn" style="margin-top:6px; background:#10b981;" onclick="abrirEnGoogleMaps(${Number(item.lat)}, ${Number(item.lng)})"><i class="fa-solid fa-car"></i> Cómo llegar</button>`;
+        const popupHtml = cuadroPromotor(item);
 
         if (marcadoresPromotores[clave]) {
           actualizarMarcador(marcadoresPromotores[clave], item, 'off' + (conAlerta ? '!' : ''),
@@ -837,19 +884,20 @@
     // Día que muestra el botón Clientes: el del selector de fecha (o hoy si está vacío)
     function diaSeleccionado() {
       const v = document.getElementById('fecha-recorrido')?.value;
-      return v || new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
+      return v || hoyArgentina();
     }
 
     function quitarClientesDia() {
       if (capaClientesDia) { map.removeLayer(capaClientesDia); capaClientesDia = null; }
       promotorClientesDia = null;
-      const titulo = document.getElementById('titulo-lista');
-      if (titulo && !modoSupervisores) titulo.textContent = TITULO_LISTA_BASE;
+      if (cuadroSinMarcador) { map.closePopup(cuadroSinMarcador); cuadroSinMarcador = null; }
     }
 
     // Click en un promotor (lista o mapa): muestra su recorrido del día y sus clientes del día
     function seleccionarPromotor(nombre) {
       const info = listaPromotoresCompleta.find((p) => p.nombre === nombre);
+      resumenDia = { nombre, dia: diaSeleccionado() };
+      completarCuadro(nombre, resumenDia.dia, {});
       verRecorrido(nombre);
       cargarClientesDelDia(nombre, info ? info.vend_codigo : null);
     }
@@ -858,8 +906,6 @@
     async function cargarClientesDelDia(nombre, vend) {
       quitarClientesDia();
       promotorClientesDia = nombre;
-      const titulo = document.getElementById('titulo-lista');
-      titulo.textContent = 'Cargando clientes de ' + nombre + '...';
 
       // La compra (Planificador, GAS) tarda varios segundos: se pide ya, pero NO se la espera para dibujar
       const dia = diaSeleccionado();
@@ -869,7 +915,7 @@
       const { data, error } = await supabaseClient.rpc('ruta_del_dia', { p_fecha: dia, p_vnd: String(vend) });
       if (error) {
         console.error('Error leyendo ruta_del_dia:', error.message);
-        titulo.textContent = 'No se pudo cargar los clientes';
+        completarCuadro(nombre, dia, { compra: 'no se pudo cargar' });
         return;
       }
       // Si mientras tanto tocaron otro promotor, no pisamos la selección nueva
@@ -886,8 +932,11 @@
         dejarDeSeguirme();
         map.fitBounds(L.latLngBounds(filas.map((f) => [f.lat, f.lng])), margenesMapa());
       }
-      const base = filas.length ? `${nombre}: ${filas.length} clientes del ${dia}` : `${nombre}: sin clientes del ${dia}`;
-      titulo.textContent = base + (filas.length ? ' · consultando compras...' : '');
+      // Sin señal de GPS no hay punto donde abrir el cuadro: se abre en el medio de sus clientes
+      if (filas.length && !marcadoresPromotores[nombre]) {
+        cuadroSinMarcador = L.popup().setLatLng(L.latLngBounds(filas.map((f) => [f.lat, f.lng])).getCenter()).setContent('').openOn(map);
+      }
+      completarCuadro(nombre, dia, filas.length ? {} : { compra: 'sin clientes en ruta' });
       renderizarListaLateral();
       if (!filas.length) return;
 
@@ -900,7 +949,7 @@
         if (compro) nCompraron++;
         pintarCliente(marcadores[i], f, dia, compro);
       });
-      titulo.textContent = base + (comprados === null ? '' : ` · ${nCompraron} compraron ese día`);
+      completarCuadro(nombre, dia, { compra: comprados === null ? 'sin datos del Planificador' : `${nCompraron} de ${filas.length} en ruta` });
     }
 
     // Color y popup de un cliente. compro: true/false según el Planificador,
@@ -995,7 +1044,7 @@
         nombresBase = listaPromotoresCompleta
           .filter((p) => !modoConectados || (esSupervisorReal(p.supervisor_login) && enLinea.has(p.nombre)))
           .map((p) => p.nombre);
-        if (modoConectados && !promotorClientesDia) document.getElementById('titulo-lista').textContent = `Promotores conectados (${nombresBase.length})`;
+        if (modoConectados) document.getElementById('titulo-lista').textContent = `Promotores conectados (${nombresBase.length})`;
       } else {
         nombresBase = [...(perfilActual.promotores_a_cargo || [])];
       }
@@ -1299,8 +1348,14 @@
         capaRecorrido = null;
       }
 
-      if (error) { console.error('Error leyendo recorrido:', error.message); return; }
+      if (error) {
+        console.error('Error leyendo recorrido:', error.message);
+        if (tipo === 'promotor') completarCuadro(nombre, fecha, { inicio: '', fin: '' });
+        return;
+      }
+      if (tipo === 'promotor') completarCuadro(nombre, fecha, jornadaDesdeGps(data || []));
       if (!data || data.length === 0) {
+        if (tipo === 'promotor') return; // el cuadro ya muestra la jornada vacía
         avisoMapa(`${nombre}: sin recorrido GPS el ${fecha.split('-').reverse().join('/')}`);
         return;
       }
