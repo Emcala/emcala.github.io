@@ -218,10 +218,7 @@
       <!-- isolation: los controles de Leaflet (z-index 1000) quedan dentro del mapa y no tapan el menú -->
       <div style="position: relative; flex: 1; isolation: isolate;">
         <div id="map"></div>
-        <div class="leyenda" id="leyenda-mapa">
-          <div class="leyenda-item"><div class="leyenda-dot" style="background:#1B5FA8;"></div> Promotor</div>
-          <div class="leyenda-item"><i class="fa-solid fa-star" style="color:#f59e0b; font-size:11px;"></i> Supervisor</div>
-        </div>
+        <div class="leyenda" id="leyenda-mapa" style="display:none;"></div>
         <div class="mapa-controles">
           <button id="btn-mi-ubicacion" title="Mostrar mi ubicación"><i class="fa-solid fa-location-crosshairs"></i></button>
           <button id="btn-centrar-distri" title="Centrar en Suralnor"><i class="fa-solid fa-warehouse"></i></button>
@@ -607,6 +604,8 @@
     function actualizarLeyenda() {
       const el = document.getElementById('leyenda-mapa');
       if (!el) return;
+      // Solo el auditor ve varios equipos; al supervisor no le hace falta la leyenda de colores
+      el.style.display = perfilActual && perfilActual.rol === 'auditor' ? '' : 'none';
       if (perfilActual && perfilActual.rol === 'auditor') {
         el.innerHTML = `
           <div class="leyenda-item"><div class="leyenda-dot" style="background:#3b82f6;"></div> Ares</div>
@@ -614,11 +613,6 @@
           <div class="leyenda-item"><div class="leyenda-dot" style="background:#a855f7;"></div> Riera</div>
           <div class="leyenda-item"><div class="leyenda-dot" style="background:#f97316;"></div> Eceiza</div>
           <div class="leyenda-item"><div class="leyenda-dot" style="background:#ec4899;"></div> BDR</div>
-          <div class="leyenda-item"><i class="fa-solid fa-star" style="color:#f59e0b; font-size:11px;"></i> Supervisor</div>
-        `;
-      } else {
-        el.innerHTML = `
-          <div class="leyenda-item"><div class="leyenda-dot" style="background:#1B5FA8;"></div> Promotor</div>
           <div class="leyenda-item"><i class="fa-solid fa-star" style="color:#f59e0b; font-size:11px;"></i> Supervisor</div>
         `;
       }
