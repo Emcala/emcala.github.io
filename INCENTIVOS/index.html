@@ -94,6 +94,27 @@
   .sc-cuerpo td{white-space:normal;font-size:13px;letter-spacing:0;padding:4px 6px;vertical-align:top}
   .sc-cuerpo tbody tr:nth-child(even) td{background:#f4f7fb}
   .sc-cuerpo .fijo{white-space:nowrap}
+  /* Filtros por columna */
+  .sc-cuerpo th.sc-th{padding:0}
+  .sc-th button{display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;font:inherit;letter-spacing:inherit;text-transform:inherit;color:#fff;background:transparent;border:none;padding:7px 6px;cursor:pointer;text-align:left}
+  .sc-th button:hover{background:rgba(255,255,255,.15)}
+  .sc-th i{font-style:normal;font-size:10px;line-height:1;background:rgba(255,255,255,.2);border-radius:4px;padding:3px 4px}
+  .sc-th.activo i{background:#f97316}
+  .sc-filtro-aviso{display:flex;align-items:center;gap:10px;background:#fff7ed;border:1px solid #fdba74;border-radius:8px;padding:7px 10px;margin-bottom:12px;font-size:13px;font-weight:700;color:#9a3412}
+  .sc-filtro-aviso span{margin-right:auto}
+  .sc-filtro-aviso button{font:inherit;color:#fff;background:#c2410c;border:none;border-radius:6px;padding:5px 10px;cursor:pointer;white-space:nowrap}
+  .sc-pop{position:fixed;z-index:1001;width:250px;max-width:calc(100vw - 16px);background:#fff;border:1px solid #cbd5e1;border-radius:10px;box-shadow:0 12px 30px rgba(0,0,0,.35);padding:10px;font-size:13px;font-weight:600;color:var(--txt)}
+  .sc-pop input[type=search]{width:100%;font:inherit;font-size:16px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;margin-bottom:6px}
+  .sc-pop .sc-ops{max-height:210px;overflow:auto;border:1px solid #e2e8f0;border-radius:6px;padding:4px}
+  .sc-pop label{display:flex;align-items:flex-start;gap:8px;padding:5px 4px;cursor:pointer;border-radius:4px}
+  .sc-pop label:hover{background:#f1f5f9}
+  .sc-pop label[hidden]{display:none}
+  .sc-pop input[type=checkbox]{width:16px;height:16px;flex:none}
+  .sc-pop .sc-pie{display:flex;gap:8px;margin-top:8px}
+  .sc-pop .sc-pie button{flex:1;font:inherit;font-weight:800;padding:8px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;color:#334155;cursor:pointer}
+  .sc-pop .sc-pie button.ok{background:var(--acc);border-color:var(--acc);color:#fff}
+  .sc-pop .sc-pie button:disabled{opacity:.45;cursor:not-allowed}
+  @media (max-width:560px){.sc-cuerpo{padding:10px 8px}.sc-cuerpo td{font-size:12px;padding:4px}.sc-cuerpo thead th{font-size:10px;white-space:normal}.sc-th button{gap:3px;padding:6px 4px}.sc-th i{font-size:8px;padding:3px}}
   /* Aviso de foto copiada (igual al del Planificador) */
   .toast-container{position:fixed;bottom:20px;right:20px;z-index:9999;background:rgba(15,23,42,.95);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.15);border-radius:12px;padding:14px 18px;box-shadow:0 10px 30px rgba(0,0,0,.5);color:#fff;display:flex;flex-direction:column;gap:8px;font-family:'Bricolage Grotesque',sans-serif;font-size:13px;width:340px;transform:translateY(100px);opacity:0;transition:all .4s cubic-bezier(.175,.885,.32,1.275)}
   .toast-container.show{transform:translateY(0);opacity:1}
@@ -570,40 +591,118 @@ function ordenDia(dias) {
   return pos.length ? Math.min(...pos) : 99;
 }
 
-// Una lista por marca: { marca, total, sin: [clientes sin compra, ya ordenados] }
+// Una lista por marca: { marca, total, sin: [clientes sin compra, ya ordenados], ver: [los que pasan los filtros] }
 function listasSinCompra(clientes) {
   const orden = [...clientes].sort((a, b) => ordenDia(a.dias) - ordenDia(b.dias) ||
     String(a.razon || '').localeCompare(String(b.razon || ''), 'es', {sensitivity: 'base'}));
   return COB.map(b => {
     const compraron = compradoresDelMes(b.key);
-    return { marca: b.label, total: clientes.length, sin: orden.filter(c => !compraron.has(String(c.cliente).trim())) };
+    return { marca: b.label, total: clientes.length, sin: orden.filter(c => !compraron.has(String(c.cliente).trim())), ver: [] };
   });
 }
 
 const direccionCliente = c => [c.domicilio, c.localidad].map(x => String(x || '').trim()).filter(Boolean).join(', ');
-const tituloSinCompra = l => `No compradores de ${l.marca}: ${nf(l.sin.length)} de ${nf(l.total)}`;
+const tituloSinCompra = l => `No compradores de ${l.marca}: ${nf(l.sin.length)} de ${nf(l.total)}` +
+  (l.ver.length < l.sin.length ? ` · filtrados: ${nf(l.ver.length)}` : '');
 
-function tablaSinCompra(clientes) {
-  return '<table><thead><tr><th>Código</th><th>Razón social</th><th>Dirección</th><th>Día de visita</th></tr></thead><tbody>' +
+// Columnas de la ventana. vals = valores para filtrar: un cliente con "LUN,JUE" entra por LUN y por JUE
+const COLS_SC = [
+  {label: 'Código', vals: c => [String(c.cliente).trim()]},
+  {label: 'Razón social', vals: c => [String(c.razon || '').trim()]},
+  {label: 'Dirección', vals: c => [direccionCliente(c)]},
+  {label: 'Día de visita', vals: c => { const d = norm(c.dias).split(',').map(x => x.trim()).filter(Boolean); return d.length ? d : ['']; }}
+];
+const COL_DIA = 3;
+
+// filtros: Map índice de columna -> Set de valores elegidos. Valen para las dos listas. salvo = columna que no se aplica
+const pasaFiltros = (c, filtros, salvo) =>
+  [...filtros].every(([i, elegidos]) => i === salvo || COLS_SC[i].vals(c).some(v => elegidos.has(v)));
+
+const textoFiltros = filtros => [...filtros].sort((a, b) => a[0] - b[0]).map(([i, el]) =>
+  `${COLS_SC[i].label}: ${el.size > 3 ? el.size + ' elegidos' : [...el].map(v => v || '(vacío)').join(', ')}`).join(' · ');
+
+// Valores para elegir en una columna: los de las dos listas que pasan los demás filtros (como Excel)
+function opcionesFiltro(listas, filtros, col) {
+  const set = new Set();
+  for (const l of listas) for (const c of l.sin) if (pasaFiltros(c, filtros, col)) COLS_SC[col].vals(c).forEach(v => set.add(v));
+  return [...set].sort((a, b) => (a === '') - (b === '') ||
+    (col === COL_DIA ? ordenDia(a) - ordenDia(b) : 0) || a.localeCompare(b, 'es', {numeric: true, sensitivity: 'base'}));
+}
+
+// filtros: solo en la ventana, agrega el botón de filtro en cada encabezado (la foto va sin botones)
+function tablaSinCompra(clientes, filtros) {
+  return '<table><thead><tr>' + COLS_SC.map((c, i) => !filtros ? `<th>${c.label}</th>`
+    : `<th class="sc-th${filtros.has(i) ? ' activo' : ''}"><button type="button" data-col="${i}" title="Filtrar por ${c.label.toLowerCase()}">${c.label}<i>▼</i></button></th>`).join('') +
+    '</tr></thead><tbody>' + (clientes.length ? '' : '<tr><td colspan="4">Ningún cliente con ese filtro.</td></tr>') +
     clientes.map(c => `<tr><td class="fijo">${esc(c.cliente)}</td><td>${esc(c.razon)}</td>` +
       `<td>${esc(direccionCliente(c))}</td>` +
       `<td class="fijo">${esc(String(c.dias || '').trim() || '—')}</td></tr>`).join('') + '</tbody></table>';
 }
 
-function htmlSinCompra(listas) {
-  return listas.map(l => `<h3>${tituloSinCompra(l)}</h3>` +
-    (l.sin.length ? tablaSinCompra(l.sin) : '<div class="sc-msg">Toda la cartera ya compró.</div>')).join('');
+function htmlSinCompra(listas, filtros) {
+  return (filtros.size ? `<div class="sc-filtro-aviso"><span>${esc(textoFiltros(filtros))}</span><button type="button" data-quitar>Quitar filtros</button></div>` : '') +
+    listas.map(l => `<h3>${tituloSinCompra(l)}</h3>` +
+      (l.sin.length ? tablaSinCompra(l.ver, filtros) : '<div class="sc-msg">Toda la cartera ya compró.</div>')).join('');
+}
+
+function cerrarFiltro() { const p = document.querySelector('.sc-pop'); if (p) p.remove(); }
+
+// Menú de filtro de una columna: buscador, casillas y Aceptar, como el de Excel
+function abrirFiltro(btn, listas, filtros, alCambiar) {
+  const col = Number(btn.dataset.col);
+  const ops = opcionesFiltro(listas, filtros, col), elegidos = filtros.get(col);
+  const p = document.createElement('div');
+  p.className = 'sc-pop';
+  p.innerHTML = `<input type="search" placeholder="Buscar…" aria-label="Buscar en ${COLS_SC[col].label}">
+    <div class="sc-ops"><label><input type="checkbox" data-todo> (Seleccionar todo)</label>` +
+    ops.map((v, i) => `<label class="op"><input type="checkbox" data-i="${i}"${!elegidos || elegidos.has(v) ? ' checked' : ''}> <span>${esc(v || '(vacío)')}</span></label>`).join('') +
+    `</div><div class="sc-pie"><button type="button" class="borrar"${elegidos ? '' : ' disabled'}>Borrar filtro</button><button type="button" class="ok">Aceptar</button></div>`;
+  $('sinCompra').appendChild(p);
+  // Debajo del encabezado, sin salirse de la pantalla
+  const q = btn.getBoundingClientRect();
+  p.style.left = Math.max(8, Math.min(q.left, innerWidth - p.offsetWidth - 8)) + 'px';
+  p.style.top = Math.max(8, Math.min(q.bottom + 2, innerHeight - p.offsetHeight - 8)) + 'px';
+
+  const busca = p.querySelector('input[type=search]'), todo = p.querySelector('[data-todo]'), ok = p.querySelector('.ok');
+  const visibles = () => [...p.querySelectorAll('.op:not([hidden]) input')];
+  const estado = () => {
+    const vis = visibles(), n = vis.filter(x => x.checked).length;
+    todo.checked = n > 0 && n === vis.length;
+    todo.indeterminate = n > 0 && n < vis.length;
+    ok.disabled = n === 0;
+  };
+  busca.oninput = () => {
+    const t = norm(busca.value);
+    p.querySelectorAll('.op').forEach(l => {
+      l.hidden = !norm(l.textContent).includes(t);
+      if (t) l.querySelector('input').checked = !l.hidden; // al buscar quedan marcados los que coinciden
+    });
+    estado();
+  };
+  p.querySelector('.sc-ops').onchange = e => {
+    if (e.target === todo) visibles().forEach(x => { x.checked = todo.checked; });
+    estado();
+  };
+  ok.onclick = () => {
+    const marcados = visibles().filter(x => x.checked).map(x => ops[x.dataset.i]);
+    if (marcados.length === ops.length) filtros.delete(col); else filtros.set(col, new Set(marcados));
+    cerrarFiltro();
+    alCambiar();
+  };
+  p.querySelector('.borrar').onclick = () => { filtros.delete(col); cerrarFiltro(); alCambiar(); };
+  busca.onkeydown = e => { if (e.key === 'Enter' && !ok.disabled) ok.click(); };
+  estado();
 }
 
 // Columnas de la foto: las que dejan más chico el lado más largo (WhatsApp achica según ese lado).
 // Medidas aproximadas de la tabla de la foto: 740 px de ancho por columna y 25 px por fila.
 function columnasFoto(listas) {
-  const lado = n => Math.max(740 * n, 200 + 25 * listas.reduce((t, l) => t + Math.ceil(l.sin.length / n), 0));
+  const lado = n => Math.max(740 * n, 200 + 25 * listas.reduce((t, l) => t + Math.ceil(l.ver.length / n), 0));
   return [1, 2, 3, 4].reduce((mejor, n) => lado(n) < lado(mejor) ? n : mejor, 1);
 }
 
 // Copia al portapapeles la ventana del promotor completa: las dos listas, también lo que no se ve en pantalla
-async function copiarFotoSinCompra(listas, nombre, btn) {
+async function copiarFotoSinCompra(listas, filtros, nombre, btn) {
   const orig = btn.textContent;
   btn.disabled = true;
   btn.textContent = '⏳ Capturando…';
@@ -617,9 +716,9 @@ async function copiarFotoSinCompra(listas, nombre, btn) {
   };
   const el = document.createElement('div');
   el.className = 'sc-foto';
-  el.innerHTML = `<div class="sc-foto-cab">${esc(nombre)}<div>Clientes sin compra en el mes · venta hasta el ${dd}/${mm}</div></div>` +
+  el.innerHTML = `<div class="sc-foto-cab">${esc(nombre)}<div>Clientes sin compra en el mes · venta hasta el ${dd}/${mm}${filtros.size ? ' · ' + esc(textoFiltros(filtros)) : ''}</div></div>` +
     listas.map(l => `<h3>${tituloSinCompra(l)}</h3><div class="sc-cols">` +
-      (l.sin.length ? enColumnas(l.sin) : 'Toda la cartera ya compró.') + '</div>').join('');
+      (l.ver.length ? enColumnas(l.ver) : l.sin.length ? 'Ningún cliente con ese filtro.' : 'Toda la cartera ya compró.') + '</div>').join('');
   document.body.appendChild(el);
   // La imagen se pasa como promesa: así Safari (iPhone) también acepta copiarla
   const foto = cargarHtml2canvas()
@@ -652,7 +751,7 @@ async function copiarFotoSinCompra(listas, nombre, btn) {
 }
 
 // Excel con lo mismo que la ventana: una hoja, las dos listas una debajo de la otra
-async function descargarExcelSinCompra(listas, nombre, btn) {
+async function descargarExcelSinCompra(listas, filtros, nombre, btn) {
   const orig = btn.textContent;
   btn.disabled = true;
   btn.textContent = '⏳ Generando…';
@@ -661,13 +760,14 @@ async function descargarExcelSinCompra(listas, nombre, btn) {
     await cargarSheetJS();
     const [, mm, dd] = DIA.split('-');
     const filas = [[nombre], [`Clientes sin compra en el mes - venta hasta el ${dd}/${mm}`]];
+    if (filtros.size) filas.push(['Filtro: ' + textoFiltros(filtros)]);
     for (const l of listas) {
       filas.push([], [tituloSinCompra(l)], ['Código', 'Razón social', 'Dirección', 'Día de visita']);
-      for (const c of l.sin) {
+      for (const c of l.ver) {
         const cod = String(c.cliente).trim();
         filas.push([/^\d+$/.test(cod) ? Number(cod) : cod, String(c.razon || '').trim(), direccionCliente(c), String(c.dias || '').trim()]);
       }
-      if (!l.sin.length) filas.push(['Toda la cartera ya compró.']);
+      if (!l.ver.length) filas.push([l.sin.length ? 'Ningún cliente con ese filtro.' : 'Toda la cartera ya compró.']);
     }
     const ws = XLSX.utils.aoa_to_sheet(filas);
     ws['!cols'] = [{wch: 10}, {wch: 40}, {wch: 50}, {wch: 16}];
@@ -688,7 +788,10 @@ function cerrarSinCompra() {
   if (v) v.remove();
   document.removeEventListener('keydown', escSinCompra);
 }
-function escSinCompra(e) { if (e.key === 'Escape') cerrarSinCompra(); }
+function escSinCompra(e) {
+  if (e.key !== 'Escape') return;
+  if (document.querySelector('.sc-pop')) cerrarFiltro(); else cerrarSinCompra();
+}
 
 async function abrirSinCompra(codigo, nombre) {
   cerrarSinCompra();
@@ -700,7 +803,11 @@ async function abrirSinCompra(codigo, nombre) {
     <div class="sc-cab"><h2 id="scTitulo">${esc(nombre)}<small>Clientes sin compra en el mes · venta hasta el ${dd}/${mm}</small></h2><button type="button" class="sc-acc sc-btn-foto" hidden>📷 Copiar foto</button><button type="button" class="sc-acc sc-btn-excel" hidden>📥 Descargar Excel</button><button type="button" class="sc-cerrar" aria-label="Cerrar">✕</button></div>
     <div class="sc-cuerpo"><div class="sc-msg">Cargando clientes…</div></div></div>`;
   document.body.appendChild(v);
-  v.onclick = e => { if (e.target === v) cerrarSinCompra(); };
+  // Un click afuera cierra primero el menú de filtro y después la ventana
+  v.onclick = e => {
+    if (e.target.closest('.sc-pop, [data-col]')) return;
+    if (v.querySelector('.sc-pop')) cerrarFiltro(); else if (e.target === v) cerrarSinCompra();
+  };
   v.querySelector('.sc-cerrar').onclick = cerrarSinCompra;
   v.querySelector('.sc-cerrar').focus();
   document.addEventListener('keydown', escSinCompra);
@@ -709,14 +816,27 @@ async function abrirSinCompra(codigo, nombre) {
   try {
     const clientes = await cargarClientesCartera(codigo);
     const listas = listasSinCompra(clientes);
-    cuerpo.innerHTML = clientes.length ? htmlSinCompra(listas)
-      : `<div class="sc-msg">No hay clientes en el maestro para el código de vendedor ${esc(codigo)}.</div>`;
+    const filtros = new Map();
+    let posFiltro = '';
+    const pintar = () => {
+      for (const l of listas) l.ver = l.sin.filter(c => pasaFiltros(c, filtros));
+      cuerpo.innerHTML = htmlSinCompra(listas, filtros);
+    };
+    cuerpo.onclick = e => {
+      const b = e.target.closest('[data-col]');
+      if (b) { cerrarFiltro(); posFiltro = cuerpo.scrollTop + ',' + cuerpo.scrollLeft; abrirFiltro(b, listas, filtros, pintar); }
+      else if (e.target.closest('[data-quitar]')) { filtros.clear(); pintar(); }
+    };
+    // El menú queda fijo en pantalla: si la lista se mueve después de abrirlo, se cierra
+    cuerpo.onscroll = () => { if (cuerpo.scrollTop + ',' + cuerpo.scrollLeft !== posFiltro) cerrarFiltro(); };
+    if (clientes.length) pintar();
+    else cuerpo.innerHTML = `<div class="sc-msg">No hay clientes en el maestro para el código de vendedor ${esc(codigo)}.</div>`;
     const btnFoto = v.querySelector('.sc-btn-foto');
     btnFoto.hidden = !clientes.length;
-    btnFoto.onclick = () => copiarFotoSinCompra(listas, nombre, btnFoto);
+    btnFoto.onclick = () => copiarFotoSinCompra(listas, filtros, nombre, btnFoto);
     const btnExcel = v.querySelector('.sc-btn-excel');
     btnExcel.hidden = !clientes.length;
-    btnExcel.onclick = () => descargarExcelSinCompra(listas, nombre, btnExcel);
+    btnExcel.onclick = () => descargarExcelSinCompra(listas, filtros, nombre, btnExcel);
   } catch (e) {
     cuerpo.innerHTML = `<div class="sc-msg">No pude cargar los clientes (${esc(e.message)}). Cerrá la ventana y probá de nuevo.</div>`;
   }
