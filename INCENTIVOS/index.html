@@ -76,7 +76,8 @@
   .sc-cuerpo{overflow:auto;padding:12px 14px}
   .sc-msg{padding:16px 4px;font-size:14px;font-weight:600;color:#475569}
   .sc-cuerpo h3{font-size:14px;font-weight:800;color:#0B2559;text-transform:uppercase;margin:0 0 6px}
-  .sc-cab button.sc-btn-foto{width:auto;font-size:12px;padding:0 12px;background:#fff;color:#1B5FA8;border-color:#fff;white-space:nowrap}
+  .sc-cab button.sc-acc{width:auto;font-size:12px;padding:0 12px;background:#fff;color:#1B5FA8;border-color:#fff;white-space:nowrap}
+  @media (max-width:560px){.sc-cab{flex-wrap:wrap}.sc-cab h2{flex:1 1 calc(100% - 50px)}.sc-cab .sc-cerrar{order:1}.sc-cab .sc-acc{order:2;flex:1}}
   .sc-cab button:disabled{opacity:.6;cursor:wait}
   /* Foto de la ventana: se arma aparte, con las dos listas completas y en columnas si son largas, para que se lea en WhatsApp */
   .sc-foto{position:absolute;left:-20000px;top:0;width:max-content;background:#fff;padding:16px;color:var(--txt)}
@@ -579,12 +580,13 @@ function listasSinCompra(clientes) {
   });
 }
 
+const direccionCliente = c => [c.domicilio, c.localidad].map(x => String(x || '').trim()).filter(Boolean).join(', ');
 const tituloSinCompra = l => `No compradores de ${l.marca}: ${nf(l.sin.length)} de ${nf(l.total)}`;
 
 function tablaSinCompra(clientes) {
   return '<table><thead><tr><th>Código</th><th>Razón social</th><th>Dirección</th><th>Día de visita</th></tr></thead><tbody>' +
     clientes.map(c => `<tr><td class="fijo">${esc(c.cliente)}</td><td>${esc(c.razon)}</td>` +
-      `<td>${esc([c.domicilio, c.localidad].map(x => String(x || '').trim()).filter(Boolean).join(', '))}</td>` +
+      `<td>${esc(direccionCliente(c))}</td>` +
       `<td class="fijo">${esc(String(c.dias || '').trim() || '—')}</td></tr>`).join('') + '</tbody></table>';
 }
 
@@ -649,6 +651,38 @@ async function copiarFotoSinCompra(listas, nombre, btn) {
   }
 }
 
+// Excel con lo mismo que la ventana: una hoja, las dos listas una debajo de la otra
+async function descargarExcelSinCompra(listas, nombre, btn) {
+  const orig = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '⏳ Generando…';
+  let final = orig;
+  try {
+    await cargarSheetJS();
+    const [, mm, dd] = DIA.split('-');
+    const filas = [[nombre], [`Clientes sin compra en el mes - venta hasta el ${dd}/${mm}`]];
+    for (const l of listas) {
+      filas.push([], [tituloSinCompra(l)], ['Código', 'Razón social', 'Dirección', 'Día de visita']);
+      for (const c of l.sin) {
+        const cod = String(c.cliente).trim();
+        filas.push([/^\d+$/.test(cod) ? Number(cod) : cod, String(c.razon || '').trim(), direccionCliente(c), String(c.dias || '').trim()]);
+      }
+      if (!l.sin.length) filas.push(['Toda la cartera ya compró.']);
+    }
+    const ws = XLSX.utils.aoa_to_sheet(filas);
+    ws['!cols'] = [{wch: 10}, {wch: 40}, {wch: 50}, {wch: 16}];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Sin compra');
+    XLSX.writeFile(wb, `Clientes sin compra - ${nombre} ${dd}-${mm}.xlsx`);
+  } catch (e) {
+    final = '❌ No se pudo, probá de nuevo';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = final;
+    if (final !== orig) setTimeout(() => { btn.textContent = orig; }, 4000);
+  }
+}
+
 function cerrarSinCompra() {
   const v = $('sinCompra');
   if (v) v.remove();
@@ -663,7 +697,7 @@ async function abrirSinCompra(codigo, nombre) {
   v.id = 'sinCompra';
   v.className = 'sc-fondo';
   v.innerHTML = `<div class="sc-caja" role="dialog" aria-modal="true" aria-labelledby="scTitulo">
-    <div class="sc-cab"><h2 id="scTitulo">${esc(nombre)}<small>Clientes sin compra en el mes · venta hasta el ${dd}/${mm}</small></h2><button type="button" class="sc-btn-foto" hidden>📷 Copiar foto</button><button type="button" class="sc-cerrar" aria-label="Cerrar">✕</button></div>
+    <div class="sc-cab"><h2 id="scTitulo">${esc(nombre)}<small>Clientes sin compra en el mes · venta hasta el ${dd}/${mm}</small></h2><button type="button" class="sc-acc sc-btn-foto" hidden>📷 Copiar foto</button><button type="button" class="sc-acc sc-btn-excel" hidden>📥 Descargar Excel</button><button type="button" class="sc-cerrar" aria-label="Cerrar">✕</button></div>
     <div class="sc-cuerpo"><div class="sc-msg">Cargando clientes…</div></div></div>`;
   document.body.appendChild(v);
   v.onclick = e => { if (e.target === v) cerrarSinCompra(); };
@@ -680,6 +714,9 @@ async function abrirSinCompra(codigo, nombre) {
     const btnFoto = v.querySelector('.sc-btn-foto');
     btnFoto.hidden = !clientes.length;
     btnFoto.onclick = () => copiarFotoSinCompra(listas, nombre, btnFoto);
+    const btnExcel = v.querySelector('.sc-btn-excel');
+    btnExcel.hidden = !clientes.length;
+    btnExcel.onclick = () => descargarExcelSinCompra(listas, nombre, btnExcel);
   } catch (e) {
     cuerpo.innerHTML = `<div class="sc-msg">No pude cargar los clientes (${esc(e.message)}). Cerrá la ventana y probá de nuevo.</div>`;
   }
