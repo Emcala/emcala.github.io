@@ -40,6 +40,7 @@
   tr.prom-row.open{display:table-row}
   tr.prom-row td:not(.progress-cell){background:#fff}
   tr.prom-row:hover td:not(.progress-cell){background:#f8fafc}
+  tr.prom-row{cursor:pointer}
   tr.sdv-row td{background:var(--acc);color:#fff;font-weight:800;font-size:14.5px;padding:3px 4px;text-transform:uppercase;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.2)}
   tr.sdv-row:hover td{filter:brightness(1.1)}
   tr.sdv-row td.name{font-size:13.5px;color:#fff}
@@ -65,6 +66,21 @@
   td.falta-ok{color:#16a34a;font-weight:800}
   tr.sdv-row td.falta-ok,tr.grand-row td.falta-ok{color:#86efac}
   #userBadgeContainer{margin-left:4px}
+  /* Ventana de clientes sin compra (click en un promotor) */
+  .sc-fondo{position:fixed;inset:0;z-index:1000;background:rgba(5,15,40,.65);display:flex;align-items:center;justify-content:center;padding:12px}
+  .sc-caja{background:#fff;border-radius:12px;width:100%;max-width:760px;max-height:92vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.5)}
+  .sc-cab{display:flex;align-items:center;gap:10px;background:#0B2559;color:#fff;padding:10px 14px}
+  .sc-cab h2{font-size:17px;font-weight:800;margin-right:auto}
+  .sc-cab small{display:block;font-size:12px;font-weight:600;color:rgba(255,255,255,.75)}
+  .sc-cab button{font-family:inherit;font-size:18px;font-weight:800;line-height:1;width:34px;height:34px;border-radius:8px;border:1px solid rgba(255,255,255,.3);background:transparent;color:#fff;cursor:pointer}
+  .sc-cuerpo{overflow:auto;padding:12px 14px}
+  .sc-msg{padding:16px 4px;font-size:14px;font-weight:600;color:#475569}
+  .sc-cuerpo h3{font-size:14px;font-weight:800;color:#0B2559;text-transform:uppercase;margin:0 0 6px}
+  .sc-cuerpo table{width:100%;margin-bottom:20px;text-align:left}
+  .sc-cuerpo thead th{position:static;font-size:11px;text-align:left;padding:5px 6px}
+  .sc-cuerpo td{white-space:normal;font-size:13px;letter-spacing:0;padding:4px 6px;vertical-align:top}
+  .sc-cuerpo tbody tr:nth-child(even) td{background:#f4f7fb}
+  .sc-cuerpo .fijo{white-space:nowrap}
   /* Aviso de foto copiada (igual al del Planificador) */
   .toast-container{position:fixed;bottom:20px;right:20px;z-index:9999;background:rgba(15,23,42,.95);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.15);border-radius:12px;padding:14px 18px;box-shadow:0 10px 30px rgba(0,0,0,.5);color:#fff;display:flex;flex-direction:column;gap:8px;font-family:'Bricolage Grotesque',sans-serif;font-size:13px;width:340px;transform:translateY(100px);opacity:0;transition:all .4s cubic-bezier(.175,.885,.32,1.275)}
   .toast-container.show{transform:translateY(0);opacity:1}
@@ -119,6 +135,7 @@ const VOL = [
 let DATA = null;    // respuesta de req=incentivos: { lastDate, promotores: { codigo: { nombre, fechas: { fecha: {...} } } } }
 let CARTERA = null; // Map norm(promotor o código) -> cartera
 let MESAS = null;   // [{ promotor, supervisor, codigo }]
+const carteraCache = new Map(); // código de vendedor -> clientes de su cartera (ventana de clientes sin compra)
 let OBJ = null;     // Map norm(promotor) -> { obj_michelob, obj_stellapg } del mes comercial
 
 const $ = id => document.getElementById(id);
@@ -178,6 +195,7 @@ async function cargarVenta() {
 }
 
 async function actualizarTodo() {
+  carteraCache.clear();
   const btn = $('btnActualizar');
   btn.disabled = true;
   setStatus('');
@@ -443,6 +461,7 @@ function render() {
     if (k) usados.add(k);
     const cartera = CARTERA ? (CARTERA.get(kc) ?? CARTERA.get(kn) ?? 0) : null;
     const r = filaVacia(name, cartera);
+    r.codigo = String(codigo ?? '').trim();
     if (k) {
       const c = calc.get(k);
       for (const b of COB) r.cob[b.key] = {ccc: c.cob[b.key].ccc.size, nuevos: c.cob[b.key].nuevos.size};
@@ -492,7 +511,7 @@ function render() {
     g.items.sort((a, b) => String(a.name).localeCompare(String(b.name), 'es', {sensitivity: 'base'}));
     todos.push(...g.items);
     html += `<tr class="sdv-row" data-g="g${gi}">${filaCeldas(sumar(g.items, g.spv))}</tr>`;
-    for (const p of g.items) html += `<tr class="prom-row g${gi}">${filaCeldas(p, true)}</tr>`;
+    for (const p of g.items) html += `<tr class="prom-row g${gi}" data-cod="${esc(p.codigo)}" data-nom="${esc(p.name)}" title="Ver clientes sin compra">${filaCeldas(p, true)}</tr>`;
   });
   html += `<tr class="grand-row">${filaCeldas(sumar(todos, 'JDV'))}</tr></tbody></table>`;
 
@@ -501,7 +520,88 @@ function render() {
   cont.querySelectorAll('tr.sdv-row').forEach(tr => {
     tr.onclick = () => cont.querySelectorAll('tr.prom-row.' + tr.dataset.g).forEach(r => r.classList.toggle('open'));
   });
+  cont.querySelectorAll('tr.prom-row').forEach(tr => {
+    tr.onclick = () => abrirSinCompra(tr.dataset.cod, tr.dataset.nom);
+  });
   setStatus('');
+}
+
+// ===== Clientes sin compra (click en un promotor) =====
+// Cartera del promotor por código de vendedor, del maestro de clientes: activos con licencia de
+// alcohol, la misma regla que cobertura_cartera() (la CARTERA de la tabla).
+async function cargarClientesCartera(codigo) {
+  if (carteraCache.has(codigo)) return carteraCache.get(codigo);
+  const select = 'cliente,dias:dias_maestro,razon:datos->>Razon social,domicilio:datos->>Domicilio,' +
+    'localidad:datos->>Descripcion localidad,licencia:datos->>Licencia alcohol,fvAnulado:datos->>Fuerza de venta 1 Anulado';
+  const res = await EmcalaAuth.sbRest('clientes_activos?select=' + encodeURIComponent(select) +
+    '&personal_comercial_codigo=eq.' + encodeURIComponent(codigo));
+  const lista = (await res.json()).filter(c => c.licencia === 'SI' && String(c.fvAnulado || 'no').toLowerCase() !== 'yes');
+  carteraCache.set(codigo, lista);
+  return lista;
+}
+
+// Clientes que compraron la marca en el mes hasta el día de corte, con cualquier vendedor
+function compradoresDelMes(marca) {
+  const set = new Set();
+  for (const cod in DATA.promotores) {
+    const fechas = DATA.promotores[cod].fechas;
+    for (const f in fechas) if (f <= DIA) for (const c of ids(fechas[f][marca])) set.add(c);
+  }
+  return set;
+}
+
+// Orden: primer día de visita y después razón social; sin día, al final
+const DIAS_SEMANA = ['LUN', 'MAR', 'MIE', 'JUE', 'VIE', 'SAB', 'DOM'];
+function ordenDia(dias) {
+  const pos = norm(dias).split(',').map(d => DIAS_SEMANA.indexOf(d.trim().slice(0, 3))).filter(i => i >= 0);
+  return pos.length ? Math.min(...pos) : 99;
+}
+
+function htmlSinCompra(clientes) {
+  const orden = [...clientes].sort((a, b) => ordenDia(a.dias) - ordenDia(b.dias) ||
+    String(a.razon || '').localeCompare(String(b.razon || ''), 'es', {sensitivity: 'base'}));
+  return COB.map(b => {
+    const compraron = compradoresDelMes(b.key);
+    const sin = orden.filter(c => !compraron.has(String(c.cliente).trim()));
+    const titulo = `<h3>No compradores de ${b.label}: ${nf(sin.length)} de ${nf(clientes.length)}</h3>`;
+    if (!sin.length) return titulo + '<div class="sc-msg">Toda la cartera ya compró.</div>';
+    return titulo + '<table><thead><tr><th>Código</th><th>Razón social</th><th>Dirección</th><th>Día de visita</th></tr></thead><tbody>' +
+      sin.map(c => `<tr><td class="fijo">${esc(c.cliente)}</td><td>${esc(c.razon)}</td>` +
+        `<td>${esc([c.domicilio, c.localidad].map(x => String(x || '').trim()).filter(Boolean).join(', '))}</td>` +
+        `<td class="fijo">${esc(String(c.dias || '').trim() || '—')}</td></tr>`).join('') + '</tbody></table>';
+  }).join('');
+}
+
+function cerrarSinCompra() {
+  const v = $('sinCompra');
+  if (v) v.remove();
+  document.removeEventListener('keydown', escSinCompra);
+}
+function escSinCompra(e) { if (e.key === 'Escape') cerrarSinCompra(); }
+
+async function abrirSinCompra(codigo, nombre) {
+  cerrarSinCompra();
+  const [, mm, dd] = DIA.split('-');
+  const v = document.createElement('div');
+  v.id = 'sinCompra';
+  v.className = 'sc-fondo';
+  v.innerHTML = `<div class="sc-caja" role="dialog" aria-modal="true" aria-labelledby="scTitulo">
+    <div class="sc-cab"><h2 id="scTitulo">${esc(nombre)}<small>Clientes sin compra en el mes · venta hasta el ${dd}/${mm}</small></h2><button type="button" aria-label="Cerrar">✕</button></div>
+    <div class="sc-cuerpo"><div class="sc-msg">Cargando clientes…</div></div></div>`;
+  document.body.appendChild(v);
+  v.onclick = e => { if (e.target === v) cerrarSinCompra(); };
+  v.querySelector('button').onclick = cerrarSinCompra;
+  v.querySelector('button').focus();
+  document.addEventListener('keydown', escSinCompra);
+  const cuerpo = v.querySelector('.sc-cuerpo');
+  // Cada ventana escribe solo en su propio cuerpo: si se cerró antes de cargar, no pisa a otra
+  try {
+    const clientes = await cargarClientesCartera(codigo);
+    cuerpo.innerHTML = clientes.length ? htmlSinCompra(clientes)
+      : `<div class="sc-msg">No hay clientes en el maestro para el código de vendedor ${esc(codigo)}.</div>`;
+  } catch (e) {
+    cuerpo.innerHTML = `<div class="sc-msg">No pude cargar los clientes (${esc(e.message)}). Cerrá la ventana y probá de nuevo.</div>`;
+  }
 }
 
 // ===== Copiar foto y texto del avance =====
