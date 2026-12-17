@@ -72,19 +72,18 @@
   .sc-cab{display:flex;align-items:center;gap:10px;background:#0B2559;color:#fff;padding:10px 14px}
   .sc-cab h2{font-size:17px;font-weight:800;margin-right:auto}
   .sc-cab small{display:block;font-size:12px;font-weight:600;color:rgba(255,255,255,.75)}
-  .sc-cab button{font-family:inherit;font-size:18px;font-weight:800;line-height:1;width:34px;height:34px;border-radius:8px;border:1px solid rgba(255,255,255,.3);background:transparent;color:#fff;cursor:pointer}
+  .sc-cab button{font-family:inherit;font-size:18px;font-weight:800;line-height:1;width:34px;height:34px;flex:none;border-radius:8px;border:1px solid rgba(255,255,255,.3);background:transparent;color:#fff;cursor:pointer}
   .sc-cuerpo{overflow:auto;padding:12px 14px}
   .sc-msg{padding:16px 4px;font-size:14px;font-weight:600;color:#475569}
   .sc-cuerpo h3{font-size:14px;font-weight:800;color:#0B2559;text-transform:uppercase;margin:0 0 6px}
-  .sc-tit{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px}
-  .sc-tit h3{margin:0}
-  .sc-tit button{font-family:inherit;font-size:12px;font-weight:800;padding:7px 12px;border-radius:8px;border:none;background:var(--acc);color:#fff;cursor:pointer;white-space:nowrap}
-  .sc-tit button:disabled{opacity:.6;cursor:wait}
-  /* Foto de una lista: se arma aparte, completa y en columnas, para que se lea en WhatsApp */
+  .sc-cab button.sc-btn-foto{width:auto;font-size:12px;padding:0 12px;background:#fff;color:#1B5FA8;border-color:#fff;white-space:nowrap}
+  .sc-cab button:disabled{opacity:.6;cursor:wait}
+  /* Foto de la ventana: se arma aparte, con las dos listas completas y en columnas si son largas, para que se lea en WhatsApp */
   .sc-foto{position:absolute;left:-20000px;top:0;width:max-content;background:#fff;padding:16px;color:var(--txt)}
   .sc-foto .sc-foto-cab{background:#0B2559;color:#fff;border-radius:8px;padding:10px 14px;margin-bottom:12px;font-size:20px;font-weight:800}
   .sc-foto .sc-foto-cab div{font-size:15px;font-weight:700;margin-top:2px}
-  .sc-foto .sc-cols{display:flex;gap:18px;align-items:flex-start}
+  .sc-foto h3{font-size:18px;font-weight:800;color:#0B2559;text-transform:uppercase;margin:0 0 8px}
+  .sc-foto .sc-cols{margin-bottom:18px;display:flex;gap:18px;align-items:flex-start}
   .sc-foto table{text-align:left}
   .sc-foto thead th{position:static;text-align:left;font-size:13px;padding:5px 8px}
   .sc-foto td{font-size:14px;letter-spacing:0;padding:3px 8px}
@@ -590,23 +589,35 @@ function tablaSinCompra(clientes) {
 }
 
 function htmlSinCompra(listas) {
-  return listas.map((l, i) => !l.sin.length
-    ? `<h3>${tituloSinCompra(l)}</h3><div class="sc-msg">Toda la cartera ya compró.</div>`
-    : `<div class="sc-tit"><h3>${tituloSinCompra(l)}</h3><button type="button" data-foto="${i}">📷 Copiar foto</button></div>` + tablaSinCompra(l.sin)
-  ).join('');
+  return listas.map(l => `<h3>${tituloSinCompra(l)}</h3>` +
+    (l.sin.length ? tablaSinCompra(l.sin) : '<div class="sc-msg">Toda la cartera ya compró.</div>')).join('');
 }
 
-// Copia al portapapeles la lista completa (también lo que no se ve en pantalla). Más de 40 clientes van en 2 columnas.
-async function copiarFotoSinCompra(l, nombre, btn) {
+// Columnas de la foto: las que dejan más chico el lado más largo (WhatsApp achica según ese lado).
+// Medidas aproximadas de la tabla de la foto: 740 px de ancho por columna y 25 px por fila.
+function columnasFoto(listas) {
+  const lado = n => Math.max(740 * n, 200 + 25 * listas.reduce((t, l) => t + Math.ceil(l.sin.length / n), 0));
+  return [1, 2, 3, 4].reduce((mejor, n) => lado(n) < lado(mejor) ? n : mejor, 1);
+}
+
+// Copia al portapapeles la ventana del promotor completa: las dos listas, también lo que no se ve en pantalla
+async function copiarFotoSinCompra(listas, nombre, btn) {
   const orig = btn.textContent;
   btn.disabled = true;
   btn.textContent = '⏳ Capturando…';
   const [, mm, dd] = DIA.split('-');
-  const nCols = l.sin.length > 40 ? 2 : 1, porCol = Math.ceil(l.sin.length / nCols);
+  const nCols = columnasFoto(listas);
+  const enColumnas = sin => {
+    const porCol = Math.ceil(sin.length / nCols);
+    let h = '';
+    for (let i = 0; i < sin.length; i += porCol) h += tablaSinCompra(sin.slice(i, i + porCol));
+    return h;
+  };
   const el = document.createElement('div');
   el.className = 'sc-foto';
-  el.innerHTML = `<div class="sc-foto-cab">${esc(nombre)}<div>${tituloSinCompra(l)} · venta hasta el ${dd}/${mm}</div></div><div class="sc-cols">` +
-    Array.from({length: nCols}, (_, i) => tablaSinCompra(l.sin.slice(i * porCol, (i + 1) * porCol))).join('') + '</div>';
+  el.innerHTML = `<div class="sc-foto-cab">${esc(nombre)}<div>Clientes sin compra en el mes · venta hasta el ${dd}/${mm}</div></div>` +
+    listas.map(l => `<h3>${tituloSinCompra(l)}</h3><div class="sc-cols">` +
+      (l.sin.length ? enColumnas(l.sin) : 'Toda la cartera ya compró.') + '</div>').join('');
   document.body.appendChild(el);
   // La imagen se pasa como promesa: así Safari (iPhone) también acepta copiarla
   const foto = cargarHtml2canvas()
@@ -617,13 +628,13 @@ async function copiarFotoSinCompra(l, nombre, btn) {
     try {
       if (typeof ClipboardItem === 'undefined' || !navigator.clipboard || !navigator.clipboard.write) throw new Error('este navegador no copia imágenes');
       await navigator.clipboard.write([new ClipboardItem({'image/png': foto})]);
-      showCopyToast(`NO COMPRADORES ${l.marca} - ${nombre} ${dd}/${mm}`);
+      showCopyToast(`CLIENTES SIN COMPRA MUL/ST PG - ${nombre} ${dd}/${mm}`);
     } catch (e) {
       // Si no se puede copiar, se descarga el PNG
       const url = URL.createObjectURL(await foto);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `No compradores ${l.marca} - ${nombre}.png`;
+      a.download = `Clientes sin compra - ${nombre}.png`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 10000);
       final = '⬇️ Se descargó la foto';
@@ -652,12 +663,12 @@ async function abrirSinCompra(codigo, nombre) {
   v.id = 'sinCompra';
   v.className = 'sc-fondo';
   v.innerHTML = `<div class="sc-caja" role="dialog" aria-modal="true" aria-labelledby="scTitulo">
-    <div class="sc-cab"><h2 id="scTitulo">${esc(nombre)}<small>Clientes sin compra en el mes · venta hasta el ${dd}/${mm}</small></h2><button type="button" aria-label="Cerrar">✕</button></div>
+    <div class="sc-cab"><h2 id="scTitulo">${esc(nombre)}<small>Clientes sin compra en el mes · venta hasta el ${dd}/${mm}</small></h2><button type="button" class="sc-btn-foto" hidden>📷 Copiar foto</button><button type="button" class="sc-cerrar" aria-label="Cerrar">✕</button></div>
     <div class="sc-cuerpo"><div class="sc-msg">Cargando clientes…</div></div></div>`;
   document.body.appendChild(v);
   v.onclick = e => { if (e.target === v) cerrarSinCompra(); };
-  v.querySelector('button').onclick = cerrarSinCompra;
-  v.querySelector('button').focus();
+  v.querySelector('.sc-cerrar').onclick = cerrarSinCompra;
+  v.querySelector('.sc-cerrar').focus();
   document.addEventListener('keydown', escSinCompra);
   const cuerpo = v.querySelector('.sc-cuerpo');
   // Cada ventana escribe solo en su propio cuerpo: si se cerró antes de cargar, no pisa a otra
@@ -666,9 +677,9 @@ async function abrirSinCompra(codigo, nombre) {
     const listas = listasSinCompra(clientes);
     cuerpo.innerHTML = clientes.length ? htmlSinCompra(listas)
       : `<div class="sc-msg">No hay clientes en el maestro para el código de vendedor ${esc(codigo)}.</div>`;
-    cuerpo.querySelectorAll('button[data-foto]').forEach(b => {
-      b.onclick = () => copiarFotoSinCompra(listas[b.dataset.foto], nombre, b);
-    });
+    const btnFoto = v.querySelector('.sc-btn-foto');
+    btnFoto.hidden = !clientes.length;
+    btnFoto.onclick = () => copiarFotoSinCompra(listas, nombre, btnFoto);
   } catch (e) {
     cuerpo.innerHTML = `<div class="sc-msg">No pude cargar los clientes (${esc(e.message)}). Cerrá la ventana y probá de nuevo.</div>`;
   }
