@@ -27,6 +27,9 @@
   .msg { margin-top: 12px; font-size: .92rem; white-space: pre-line; }
   .msg.ok { color: var(--ok); }
   .msg.err { color: var(--err); }
+  .cartel { border: 1px solid var(--ok); border-left-width: 6px; border-radius: 8px; padding: 12px 14px; margin: 0 0 14px; }
+  .cartel strong { display: block; color: var(--ok); font-size: 1rem; }
+  .cartel span { font-size: .95rem; }
   .hidden { display: none !important; }
   a { color: var(--accent); }
 </style>
@@ -43,6 +46,10 @@
 
   <div id="contenido" class="card hidden">
     <h2>Maestro de clientes (CHESS ERP)</h2>
+    <div id="maestro-cartel" class="cartel hidden" role="status">
+      <strong>MAESTRO DE CLIENTES ACTUALIZADO</strong>
+      <span id="maestro-fecha"></span>
+    </div>
     <p>Descargá el maestro desde CHESS ERP y cargalo acá. Puede ir completo, con los anulados: cada app usa solo los activos. Se guarda la fila completa de cada cliente y, aparte, el promotor (personal comercial) y los días de visita del maestro.</p>
     <input type="file" id="maestro-file" accept=".xlsx,.xls,.csv">
     <div style="margin-top:12px">
@@ -85,6 +92,23 @@
   const btnMaestro = document.getElementById('btn-maestro');
   const maestroMsg = document.getElementById('maestro-msg');
   let maestroFilas = null;
+
+  // Cartel con la fecha y hora de la última carga completa (tabla cargas_bases, hora del servidor)
+  function mostrarCartelMaestro(cargadoEn, total){
+    const f = new Date(cargadoEn);
+    const zona = { timeZone: 'America/Argentina/Buenos_Aires' };
+    const fecha = f.toLocaleDateString('es-AR', { ...zona, weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
+    const hora = f.toLocaleTimeString('es-AR', { ...zona, hour: '2-digit', minute: '2-digit', hour12: false });
+    document.getElementById('maestro-fecha').textContent =
+      `${fecha}, ${hora} h` + (total ? ` · ${total.toLocaleString('es-AR')} clientes` : '');
+    document.getElementById('maestro-cartel').classList.remove('hidden');
+  }
+
+  async function leerCartelMaestro(){
+    const { data, error } = await sb.from('cargas_bases').select('cargado_en, total').eq('base', 'maestro_clientes').maybeSingle();
+    if (error) { console.warn('No se pudo leer la fecha de la última carga:', error.message); return; }
+    if (data) mostrarCartelMaestro(data.cargado_en, data.total);
+  }
 
   maestroFile.addEventListener('change', (e) => {
     maestroFilas = null;
@@ -184,6 +208,10 @@
       mostrar(maestroMsg,
         `Maestro cargado: ${filas.length} clientes.\n` +
         `Nuevos: ${nuevos}. Con cambios: ${actualizados}. Sin cambios: ${filas.length - nuevos - actualizados}. Dados de baja: ${borrados || 0}.`, 'ok');
+      // El maestro ya quedó cargado: si falla solo el registro de la fecha, se avisa sin darlo por error de carga.
+      const { data: cargadoEn, error: errFecha } = await sb.rpc('registrar_carga_base', { p_base: 'maestro_clientes', p_total: filas.length });
+      if (errFecha) maestroMsg.textContent += '\nNo se pudo actualizar la fecha del cartel: ' + errFecha.message;
+      else mostrarCartelMaestro(cargadoEn, filas.length);
     } catch (err) {
       mostrar(maestroMsg, 'Error cargando el maestro: ' + err.message, 'err');
     } finally {
@@ -197,6 +225,7 @@
   (async () => {
     const ok = await esAuditor();
     document.getElementById(ok ? 'contenido' : 'sin-permiso').classList.remove('hidden');
+    if (ok) await leerCartelMaestro();
   })();
 </script>
 </body>
