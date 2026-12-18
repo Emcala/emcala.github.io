@@ -510,7 +510,7 @@
         }
         try {
           const previa = await ventaPrevia;   // tiene que terminar antes de subir
-          // El token va en la URL: el GAS exige sesión (auditor o supervisor) para guardar ventas.
+          // El token va en la URL: el GAS exige sesión de auditor para guardar ventas.
           const urlVentas = await EmcalaAuth.conToken(SCRIPT_URL);
           const response = await fetch(urlVentas, {
             method: 'POST',

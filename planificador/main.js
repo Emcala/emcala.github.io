@@ -276,7 +276,10 @@
     const btnImportAuto = document.getElementById('btn-import-auto');
     const autoFileInput = document.getElementById('auto-file-input');
     
-    if (btnImportAuto && autoFileInput) {
+    // Cargar archivos (ventas, objetivos, tareas, SKUs) es solo del auditor. El GAS y Supabase también lo exigen.
+    if (btnImportAuto && !isAuditor) btnImportAuto.style.display = 'none';
+
+    if (btnImportAuto && autoFileInput && isAuditor) {
       btnImportAuto.addEventListener('click', () => {
         autoFileInput.click();
       });
