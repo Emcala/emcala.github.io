@@ -1233,11 +1233,13 @@ const UI = {
                     btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Subiendo base a Supabase...';
                     const res = await DataService.guardarBaseEnSupabase(prep.csv);
                     const pi = prep.info;
-                    const detalle = pi.completado
+                    const avisos = (pi.textosReparados ? `\nTextos con Ñ/tildes rotas reparados: ${pi.textosReparados}` : '')
+                        + (pi.fueraDeZona.length ? `\n\nMal geolocalizados en Axum (fuera de la zona, no se muestran en el mapa): ${pi.fueraDeZona.length}\n- ${pi.fueraDeZona.join('\n- ')}` : '');
+                    const detalle = avisos + (pi.completado
                         ? `\n\nDía de visita, Promotor y Supervisor completados desde el Portal.`
                           + (pi.sinMaestro ? `\nClientes que no están en el maestro (sin día de visita): ${pi.sinMaestro}` : '')
                           + (pi.sinPromotor ? `\nClientes sin promotor asignado: ${pi.sinPromotor} (vendedor ${pi.vendedoresSinPromotor.join(', ')})` : '')
-                        : '';
+                        : '');
                     this.renderBaseCloudStatus();
                     this.cascadeActivos = null;
                     this.renderHeladerasCloudStatus();

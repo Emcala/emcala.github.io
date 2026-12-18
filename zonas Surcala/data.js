@@ -361,6 +361,35 @@ const DataService = {
         return this.parseCsvTabla(texto);
     },
 
+    // Bytes de Windows-1252 (0x80-0x9F) por carácter Unicode, para reparar acentos rotos
+    _CP1252: {0x20AC:0x80,0x201A:0x82,0x0192:0x83,0x201E:0x84,0x2026:0x85,0x2020:0x86,0x2021:0x87,0x02C6:0x88,0x2030:0x89,0x0160:0x8A,0x2039:0x8B,0x0152:0x8C,0x017D:0x8E,0x2018:0x91,0x2019:0x92,0x201C:0x93,0x201D:0x94,0x2022:0x95,0x2013:0x96,0x2014:0x97,0x02DC:0x98,0x2122:0x99,0x0161:0x9A,0x203A:0x9B,0x0153:0x9C,0x017E:0x9E,0x0178:0x9F},
+
+    // Repara la Ñ y las tildes que Axum exporta mal codificadas ("NUÃâ\x80\x98EZ" -> "NUÑEZ")
+    repararTexto(s) {
+        if (!/[\u00C3\u00C2]/.test(s)) return s;
+        // 1) Secuencias UTF-8 que quedaron leídas como Latin-1 (p. ej. "â\x80\x98" -> "‘")
+        const paso1 = s.replace(/[\u00C2-\u00F4][\u0080-\u00BF]+/g, m => {
+            const lead = m.charCodeAt(0);
+            const largo = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : 2;
+            if (m.length < largo) return m;
+            try {
+                const bytes = Uint8Array.from(m.slice(0, largo), c => c.charCodeAt(0));
+                return new TextDecoder('utf-8', { fatal: true }).decode(bytes) + m.slice(largo);
+            } catch (e) { return m; }
+        });
+        // 2) Texto UTF-8 leído como Windows-1252 (p. ej. "Ã‘" -> "Ñ")
+        const paso2 = paso1.replace(/[\u00C3\u00C2][\u0080-\u00BF\u0152-\u2122]/g, m => {
+            const b = Array.from(m, c => { const o = c.charCodeAt(0); return o < 256 ? o : this._CP1252[o]; });
+            if (b.some(x => x === undefined)) return m;
+            try { return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(b)); }
+            catch (e) { return m; }
+        });
+        return paso2;
+    },
+
+    // Área donde trabaja Emcala (amplia, zona norte del GBA). Fuera de esto la coordenada está mal.
+    AREA: { latMin: -35.5, latMax: -33.5, lngMin: -60, lngMax: -57.5 },
+
     // Arma el CSV de la base a partir de las filas del archivo. Si faltan columnas, las completa del Portal:
     //   Promotor y Supervisor  -> por código de vendedor (ruta), tabla promotores
     //   Dia de visita y anulado -> por número de cliente, maestro de clientes (página Cargas)
@@ -384,8 +413,30 @@ const DataService = {
             supervisor: pos(['supervisor', 'spv']) > -1,
             anulado: pos(['anulado']) > -1
         };
-        const datos = filas.slice(idxH + 1).filter(f => f && f.some(c => String(c || '').trim() !== ''));
-        const info = { completado: false, sinMaestro: 0, sinPromotor: 0, vendedoresSinPromotor: [] };
+        const info = { completado: false, sinMaestro: 0, sinPromotor: 0, vendedoresSinPromotor: [], textosReparados: 0, fueraDeZona: [] };
+        const datos = filas.slice(idxH + 1).filter(f => f && f.some(c => String(c || '').trim() !== ''))
+            .map(f => f.map(c => {
+                const t = String(c === undefined || c === null ? '' : c);
+                const r = this.repararTexto(t);
+                if (r !== t) info.textosReparados++;
+                return r;
+            }));
+
+        // Coordenadas fuera del área de Emcala (mal geolocalizadas en Axum): se dejan vacías y se avisan
+        const iLat = pos(['latitud', 'lat']);
+        const iLng = pos(['longitud', 'lng', 'lon', 'long']);
+        if (iLat > -1 && iLng > -1) {
+            datos.forEach(f => {
+                const la = parseCoordinate(f[iLat]);
+                const lo = parseCoordinate(f[iLng]);
+                if (isNaN(la) || isNaN(lo)) return;
+                if (la < this.AREA.latMin || la > this.AREA.latMax || lo < this.AREA.lngMin || lo > this.AREA.lngMax) {
+                    info.fueraDeZona.push(String(f[iCod] || '').trim() + ' ' + String(f[pos(['razon social', 'nombre', 'cliente'])] || '').trim());
+                    f[iLat] = '';
+                    f[iLng] = '';
+                }
+            });
+        }
 
         if (tiene.dia && tiene.promotor && tiene.supervisor) {
             const lineas = [cab.map(v => this._csvCell(v)).join(';')]
