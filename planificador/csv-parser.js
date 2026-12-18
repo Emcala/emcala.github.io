@@ -510,12 +510,18 @@
         }
         try {
           const previa = await ventaPrevia;   // tiene que terminar antes de subir
-          const response = await fetch(SCRIPT_URL, {
+          // El token va en la URL: el GAS exige sesión (auditor o supervisor) para guardar ventas.
+          const urlVentas = await EmcalaAuth.conToken(SCRIPT_URL);
+          const response = await fetch(urlVentas, {
             method: 'POST',
             headers: { 'Content-Type': 'text/plain;charset=utf-8' },
             body: JSON.stringify(payload)
           });
           const result = await response.json();
+          if (EmcalaAuth.sesionRechazada(result, 'Tu usuario no tiene permiso para cargar ventas')) {
+            liberarSubida();
+            return;
+          }
           if (result.status === 'success') {
             console.log('Ventas subidas exitosamente');
             // Sincronizar para traer los datos frescos de la nube
