@@ -1069,8 +1069,8 @@ function getCalibre(cal) {
 const SEG_CV = new Set(['BRAHMA', 'QUILMES', 'BUDWEISER', '1890']);
 const SEG_AC = new Set(['ANDES', 'MICHELOB', 'STELLA', 'CORONA', 'PATAGONIA']);
 // Segmentos de la página Cervezas (incluyen las marcas que solo separa getMarcaCerv)
-const SEG_CV4 = new Set([...SEG_CV, 'BRAHMA FT', 'FLYING FISH']);
-const SEG_AC4 = new Set([...SEG_AC, 'STELLA PG']);
+const SEG_CV4 = new Set([...SEG_CV, 'BRAHMA FT']);
+const SEG_AC4 = new Set([...SEG_AC, 'STELLA PG', 'FLYING FISH']);
 
 // Stella Pure Gold: "STELLA ARTOIS PURE GOLD ..." y "STELLA PURE GOLD ..."
 function isStellaPG(r) {

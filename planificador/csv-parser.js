@@ -149,7 +149,10 @@
         const pSales = allDatesSales[plannerDate][acumKey];
         const csvSkuCode = cols[cm.sku] ? cols[cm.sku].trim() : '';
         // Ignorar envases vacos que no suman volumen real
-        if (csvSkuCode === '2731' || csvSkuCode === '2776') {
+        // (marca 999 - NO APLICABLE: botellas y cajones; no depende de una lista de SKUs)
+        const brandCode = cols[cm.brand - 1] ? cols[cm.brand - 1].trim() : '';
+        const brandDesc = cols[cm.brand] ? cols[cm.brand].trim().toUpperCase() : '';
+        if (brandCode === '999' || brandDesc === 'NO APLICABLE') {
           continue;
         }
         const normalizedCsvSku = normalizeSku(csvSkuCode);
@@ -186,6 +189,7 @@
           const is00 = (articleName.includes('0.0') || articleName.includes('SIN ALCOHOL'));
           isBalanced = (is00 || articleName.includes('MICHELOB') || brand.includes('MICHELOB') || isStellaPureGold);
           const isAndes = brand.includes('ANDES');
+          const isFlyingFish = brand.includes('FLYING FISH');   // Core+, igual que Andes
           const isMichelob = brand.includes('MICHELOB');
           const isStella = brand.includes('STELLA');
           const isPatagonia = brand.includes('PATAGONIA');
@@ -193,7 +197,7 @@
           const isGoose = brand.includes('GOOSE');
           const isTemple = brand.includes('TEMPLE');
           
-          if (isAndes || isMichelob || isStella || isPatagonia || isCorona || isGoose || isTemple) {
+          if (isAndes || isFlyingFish || isMichelob || isStella || isPatagonia || isCorona || isGoose || isTemple) {
             isAboveCore = true;
           } else {
             if (isQuilmes1890 || isBajoCero) {
@@ -236,13 +240,13 @@
             // Sub-segmentos puros
             if (isQuilmes1890) pSales.cliMixValue.add(clientId);
             if (bBrahma || bBud || bQuilmes) pSales.cliMixCore.add(clientId);
-            if (isAndes || isMichelob) pSales.cliMixCorePlus.add(clientId);
+            if (isAndes || isFlyingFish || isMichelob) pSales.cliMixCorePlus.add(clientId);
             if (isStella && !isStellaPureGold) pSales.cliMixPremium.add(clientId);
             if (isCorona || isPatagonia) pSales.cliMixSuperPremium.add(clientId);
 
             // Segmentos agregados
             if (isQuilmes1890 || bBrahma || bBud || bQuilmes) pSales.cliMixCoreValue.add(clientId);
-            if (isAndes || isMichelob || isStella || isCorona || isPatagonia) pSales.cliMixAboveCore.add(clientId);
+            if (isAndes || isFlyingFish || isMichelob || isStella || isCorona || isPatagonia) pSales.cliMixAboveCore.add(clientId);
             if (isMichelob || is00 || isStellaPureGold) pSales.cliMixBalanced.add(clientId);
           }
         } else if (category === 'UNG' || category === 'NABS') {

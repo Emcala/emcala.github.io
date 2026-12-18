@@ -138,7 +138,7 @@
           tCore = seg === 'CORE';
           tAbove = seg === 'CORE+' || seg === 'CORE PLUS' || seg === 'PREMIUM' || seg === 'SUPER PREMIUM';
         } else {
-          tAbove = tUpper.includes('ANDES') || tUpper.includes('MICHELOB') || tUpper.includes('STELLA') || tUpper.includes('PATAGONIA') || tUpper.includes('CORONA') || tUpper.includes('GOOSE') || tUpper.includes('TEMPLE');
+          tAbove = tUpper.includes('ANDES') || tUpper.includes('FLYING FISH') || tUpper.includes('MICHELOB') || tUpper.includes('STELLA') || tUpper.includes('PATAGONIA') || tUpper.includes('CORONA') || tUpper.includes('GOOSE') || tUpper.includes('TEMPLE');
           tCore = tUpper.includes('QUILMES') || tUpper.includes('BRAHMA') || tUpper.includes('BUDWEISER');
           tValue = tUpper.includes('1890') || tUpper.includes('BAJO CERO');
         }
