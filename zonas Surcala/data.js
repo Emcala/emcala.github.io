@@ -1,7 +1,7 @@
 // ============================================
 // DATA SERVICE - Zonas Surcala
 // Los clientes se cargan desde Supabase (tabla zonas_surcala_base, id 'actual').
-// Para actualizar la base: subir el CSV de Axum desde el botón de carga del mapa.
+// Para actualizar la base: subir el reporte de Axum (.xls) desde el botón de carga del mapa; Día de visita, Promotor y Supervisor se completan del Portal.
 // ============================================
 
 
@@ -341,6 +341,106 @@ const DataService = {
             this.aplicarEscenario();
         }
         return { total: parsed.length, conCoords, anulados };
+    },
+
+    // Lee el archivo de la base tal como baja de Axum (.xls, que en realidad es una tabla HTML),
+    // o un .xlsx / CSV. Devuelve filas (arrays de texto).
+    async leerArchivoBase(file) {
+        const buf = await file.arrayBuffer();
+        let texto;
+        try { texto = new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+        catch (e) { texto = new TextDecoder('windows-1252').decode(buf); }
+        if (/<table[\s>]/i.test(texto)) {
+            // Reporte de Axum: se lee la tabla directo, sin Excel (así los códigos y coordenadas no se deforman)
+            const doc = new DOMParser().parseFromString(texto, 'text/html');
+            const tabla = doc.querySelector('table');
+            if (!tabla) throw new Error('El archivo no tiene una tabla de clientes.');
+            return Array.from(tabla.rows).map(tr => Array.from(tr.cells).map(td => td.textContent.replace(/\u00a0/g, ' ').trim()));
+        }
+        if (/\.xlsx?$/i.test(file.name || '')) return this.leerArchivoHeladeras(file);
+        return this.parseCsvTabla(texto);
+    },
+
+    // Arma el CSV de la base a partir de las filas del archivo. Si faltan columnas, las completa del Portal:
+    //   Promotor y Supervisor  -> por código de vendedor (ruta), tabla promotores
+    //   Dia de visita y anulado -> por número de cliente, maestro de clientes (página Cargas)
+    // Lo que el archivo ya trae no se pisa.
+    async prepararBaseDesdeFilas(filas) {
+        const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        let idxH = -1;
+        for (let i = 0; i < Math.min(filas.length, 5); i++) {
+            if (filas[i].some(c => norm(c) === 'codigo' || norm(c) === 'cod')) { idxH = i; break; }
+        }
+        if (idxH === -1) throw new Error('No se encontró la columna "codigo" en las primeras 5 filas del archivo.');
+        const cab = filas[idxH].map(c => String(c || '').trim());
+        const h = cab.map(norm);
+        const pos = (aliases) => h.findIndex(x => aliases.indexOf(x) > -1);
+        const iCod = pos(['codigo', 'cod']);
+        const iVend = pos(['vendedor']);
+        const tiene = {
+            dia: pos(['dia de visita', 'dia visita', 'frecuencia', 'dias de visita']) > -1,
+            promotor: pos(['promotor']) > -1,
+            supervisor: pos(['supervisor', 'spv']) > -1,
+            anulado: pos(['anulado']) > -1
+        };
+        const datos = filas.slice(idxH + 1).filter(f => f && f.some(c => String(c || '').trim() !== ''));
+        const info = { completado: false, sinMaestro: 0, sinPromotor: 0, vendedoresSinPromotor: [] };
+
+        if (tiene.dia && tiene.promotor && tiene.supervisor) {
+            const lineas = [cab.map(v => this._csvCell(v)).join(';')]
+                .concat(datos.map(f => cab.map((_, j) => this._csvCell(f[j])).join(';')));
+            return { csv: lineas.join('\r\n'), info };
+        }
+        if (!supabaseClient) throw new Error('El cliente de Supabase no está disponible.');
+        if (iVend === -1 && (!tiene.promotor || !tiene.supervisor)) {
+            throw new Error('El archivo no trae la columna "vendedor" para completar Promotor y Supervisor.');
+        }
+        await this._simAuth();
+        info.completado = true;
+        const codVend = (v) => { const s = String(v || '').trim(); return /^\d+$/.test(s) ? String(parseInt(s, 10)) : s; };
+
+        // Promotores por código de vendedor
+        const { data: proms, error: eP } = await supabaseClient
+            .from('promotores').select('vend_codigo, nombre, supervisor_nombre');
+        if (eP) throw new Error('No se pudo leer la tabla de promotores: ' + eP.message);
+        const porVend = {};
+        (proms || []).forEach(p => { porVend[codVend(p.vend_codigo)] = p; });
+
+        // Maestro por número de cliente (en lotes)
+        const codigos = Array.from(new Set(datos.map(f => String(f[iCod] || '').trim()).filter(Boolean)));
+        const porCli = {};
+        for (let i = 0; i < codigos.length; i += 300) {
+            const { data: m, error: eM } = await supabaseClient
+                .from('maestro_clientes').select('cliente, dias_maestro, anulado:datos->>Anulado')
+                .in('cliente', codigos.slice(i, i + 300));
+            if (eM) throw new Error('No se pudo leer el maestro de clientes: ' + eM.message);
+            (m || []).forEach(r => { porCli[String(r.cliente).trim()] = r; });
+        }
+
+        const extra = [];
+        if (!tiene.dia) extra.push('Dia de visita');
+        if (!tiene.promotor) extra.push('Promotor');
+        if (!tiene.supervisor) extra.push('Supervisor');
+        if (!tiene.anulado) extra.push('anulado');
+        const sinProm = new Set();
+        const lineas = [cab.concat(extra).map(v => this._csvCell(v)).join(';')];
+        datos.forEach(f => {
+            const cod = String(f[iCod] || '').trim();
+            const mc = porCli[cod];
+            if (!mc) info.sinMaestro++;
+            const vend = iVend > -1 ? codVend(f[iVend]) : '';
+            const p = porVend[vend];
+            if (!p && (!tiene.promotor || !tiene.supervisor)) { info.sinPromotor++; if (vend) sinProm.add(vend); }
+            const valores = cab.map((_, j) => f[j]);
+            if (!tiene.dia) valores.push(mc ? (mc.dias_maestro || '') : '');
+            if (!tiene.promotor) valores.push(p ? p.nombre : '');
+            if (!tiene.supervisor) valores.push(p ? p.supervisor_nombre : '');
+            if (!tiene.anulado) valores.push(mc ? (mc.anulado || '') : '');
+            lineas.push(valores.map(v => this._csvCell(v)).join(';'));
+        });
+        info.vendedoresSinPromotor = Array.from(sinProm);
+        return { csv: lineas.join('\r\n'), info };
     },
 
     // Convierte CSV (delimitador ';', ',' o tab) al formato que espera processRawClients().

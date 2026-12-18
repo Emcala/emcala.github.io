@@ -1217,24 +1217,27 @@ const UI = {
         if (!btn || !input) return;
 
         btn.onclick = () => { input.value = ''; input.click(); };
-        input.onchange = () => {
+        input.onchange = async () => {
             const f = input.files && input.files[0];
             if (!f) return;
             if (!confirm(`¿Reemplazar la base general en la nube con "${f.name}"?\n\nEsto actualizará el padrón oficial para todos los usuarios.`)) {
                 return;
             }
-            const reader = new FileReader();
-            reader.onerror = () => alert('No se pudo leer el archivo.');
-            reader.onload = async () => {
-                let texto;
-                try { texto = new TextDecoder('utf-8', { fatal: true }).decode(reader.result); }
-                catch (e) { texto = new TextDecoder('windows-1252').decode(reader.result); }
-
+            {
                 const originalHtml = btn.innerHTML;
                 btn.disabled = true;
-                btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Subiendo base a Supabase...';
+                btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Leyendo archivo y completando con el maestro...';
                 try {
-                    const res = await DataService.guardarBaseEnSupabase(texto);
+                    const filas = await DataService.leerArchivoBase(f);
+                    const prep = await DataService.prepararBaseDesdeFilas(filas);
+                    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Subiendo base a Supabase...';
+                    const res = await DataService.guardarBaseEnSupabase(prep.csv);
+                    const pi = prep.info;
+                    const detalle = pi.completado
+                        ? `\n\nDía de visita, Promotor y Supervisor completados desde el Portal.`
+                          + (pi.sinMaestro ? `\nClientes que no están en el maestro (sin día de visita): ${pi.sinMaestro}` : '')
+                          + (pi.sinPromotor ? `\nClientes sin promotor asignado: ${pi.sinPromotor} (vendedor ${pi.vendedoresSinPromotor.join(', ')})` : '')
+                        : '';
                     this.renderBaseCloudStatus();
                     this.cascadeActivos = null;
                     this.renderHeladerasCloudStatus();
@@ -1244,15 +1247,14 @@ const UI = {
                         MapManager.renderAll();
                         this.applyClientFilters();
                     }
-                    alert(`Base general actualizada en la nube.\n\nClientes activos cargados: ${res.total}\nCon coordenadas válidas: ${res.conCoords}\nAnulados apartados (no van al mapa ni a Supabase): ${res.anulados}`);
+                    alert(`Base general actualizada en la nube.\n\nClientes activos cargados: ${res.total}\nCon coordenadas válidas: ${res.conCoords}\nAnulados apartados (no van al mapa ni a Supabase): ${res.anulados}${detalle}`);
                 } catch (err) {
                     alert('No se pudo actualizar la base en la nube:\n' + err.message);
                 } finally {
                     btn.disabled = false;
                     btn.innerHTML = originalHtml;
                 }
-            };
-            reader.readAsArrayBuffer(f);
+            }
         };
     },
 

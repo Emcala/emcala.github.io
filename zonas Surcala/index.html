@@ -456,12 +456,14 @@
                         Verificando estado de la base en Supabase...
                     </p>
                     <p class="config-help" style="margin-bottom: 12px;">
-                        Subí el archivo CSV con las columnas: <code>codigo</code>, <code>razon_social</code>,
-                        <code>direccion</code>, <code>zona</code>, <code>vendedor</code>, <code>localidad</code>,
-                        <code>Latitud</code>, <code>Longitud</code>, <code>Dia de visita</code>, <code>Promotor</code>,
-                        <code>Supervisor</code>.
+                        Subí el reporte de clientes geolocalizados tal como lo bajás de Axum (<code>.xls</code>), con
+                        <code>codigo</code>, <code>razon_social</code>, <code>direccion</code>, <code>zona</code>,
+                        <code>vendedor</code>, <code>localidad</code>, <code>Latitud</code>, <code>Longitud</code>.
+                        El <strong>Día de visita</strong> y los anulados se toman del maestro de clientes (por número de cliente),
+                        y el <strong>Promotor</strong> y <strong>Supervisor</strong> de la tabla de promotores (por código de vendedor).
+                        También acepta el CSV con esas columnas ya completas.
                     </p>
-                    <input type="file" id="base-upload-file" accept=".csv,text/csv,.txt" style="display:none;">
+                    <input type="file" id="base-upload-file" accept=".xls,.xlsx,.csv,text/csv,.txt" style="display:none;">
                     <button type="button" class="btn-primary" id="btn-upload-base"
                         style="width:100%; justify-content:center;">
                         <i class="fas fa-cloud-upload-alt"></i> Reemplazar base general en la nube
