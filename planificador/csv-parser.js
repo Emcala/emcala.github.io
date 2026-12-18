@@ -492,6 +492,12 @@
       btnSyncSubida.disabled = true;
       btnSyncSubida.innerHTML = '⏳ Subiendo ventas...';
 
+      // Venta que hay en la nube ANTES de pisarla, para mostrar qué cambió (se pide mientras se lee el aviso).
+      const ventaPrevia = CambiosCarga.leerVentaPrevia(payload).catch(err => {
+        console.warn('No se pudo leer la venta anterior:', err);
+        return null;
+      });
+
       alert(`Subiendo ${processedDatesCount} fechas (${payload.length} registros) a la nube, por favor esperá...`);
       
       // ENVIAR DIRECTO A LA NUBE (sin localStorage intermediario).
@@ -503,6 +509,7 @@
           return;
         }
         try {
+          const previa = await ventaPrevia;   // tiene que terminar antes de subir
           const response = await fetch(SCRIPT_URL, {
             method: 'POST',
             headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -513,6 +520,7 @@
             console.log('Ventas subidas exitosamente');
             // Sincronizar para traer los datos frescos de la nube
             await performSync();
+            CambiosCarga.mostrar(previa, payload);
           } else {
             liberarSubida();
             alert('Error al subir ventas a la nube: ' + result.message);

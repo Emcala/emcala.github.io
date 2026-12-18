@@ -440,7 +440,8 @@
         
         const fetchUrl = await EmcalaAuth.conToken(`${SCRIPT_URL}?req=init_bundle&date=${date}&cMonth=${cMonth}&spv=ALL`)
           + '&skipSkus=1&skipTareas=1'
-          + (hasObjetivos ? '&skipObj=1' : '')
+          // No mandar skipObj=1: el GAS tampoco devuelve el ACUMULADO con ese parámetro, y quedaba
+          // en pantalla el acumulado anterior a la carga hasta recargar la página.
           + `&_t=${Date.now()}`;
         
         const SYNC_MAX_RETRIES = 6;
@@ -530,8 +531,8 @@
           cloudData[prom] = Object.assign(cloudData[prom] || {}, fetched[fetchedKey]);
         }
         
-        // Inyectar objetivos mensuales si vienen en la respuesta, y registrar el mes para ahorrar cargas
-        if (result.objectives && Object.keys(result.objectives).length > 0) {
+        // Inyectar objetivos mensuales si vienen en la respuesta y todavía no están en memoria
+        if (!hasObjetivos && result.objectives && Object.keys(result.objectives).length > 0) {
           const objFields = ['obj-f1', 'obj-f2', 'obj-cv', 'obj-ac', 'obj-bc', 'obj-lt', 'obj-ung', 'obj-up', 'obj-rb', 'obj-ag'];
           for (const p in result.objectives) {
             if (!cloudData[p]) cloudData[p] = {};
@@ -544,8 +545,9 @@
           // Guardar este mes en el front-end como cache de objetivos local
           window._currentMonthLoaded = cMonth;
         } else if (hasObjetivos && window._currentMonthLoaded === cMonth) {
-           // Si ya teníamos los objetivos locales (skipObj=1), los volvemos a inyectar al nuevo cloudData del día
-           const objFields = ['obj-f1', 'obj-f2', 'obj-cv', 'obj-ac', 'obj-bc', 'obj-lt', 'obj-ung', 'obj-up', 'obj-rb', 'obj-ag', 'acum-f1', 'acum-f2', 'acum-ccc', 'acum-ccc-nabs'];
+           // Si ya teníamos los objetivos del mes, los volvemos a inyectar al nuevo cloudData del día.
+           // El acumulado NO se arrastra: cambia con cada carga de ventas y siempre se usa el de la nube.
+           const objFields = ['obj-f1', 'obj-f2', 'obj-cv', 'obj-ac', 'obj-bc', 'obj-lt', 'obj-ung', 'obj-up', 'obj-rb', 'obj-ag'];
            for (const p in volData) {
               if (!cloudData[p]) cloudData[p] = {};
               for (const f of objFields) {
