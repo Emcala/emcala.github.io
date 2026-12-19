@@ -1,7 +1,8 @@
 // ============================================================
 // TRAER LA VENTA DE CHESS
-// La planilla "Venta Chess" baja la venta sola; acá se pide el mes ya cargado y se pasa por el MISMO
+// La planilla "Venta Chess" baja la venta sola; acá se pide ya cargada y se pasa por el MISMO
 // cálculo que la carga manual (parseCSVAndApply). Cargar el CSV a mano sigue disponible.
+// Venta provisoria (avance): carga solo el día abierto. Venta cerrada: carga el mes completo (rechazos, CCC).
 // Modo prueba (?chess=prueba): muestra qué cambiaría y no guarda nada.
 // ============================================================
 const VentaChess = (() => {
@@ -30,15 +31,19 @@ const VentaChess = (() => {
     'Descripción', 'Marca', 'Descripción', 'Calibre', 'Descripción', 'División', 'Unidad de Negocio', 'Descripción',
     'Cantidades Totales', 'Cantidad de Facturas'];
 
+  const esProvisoria = d => /^provisoria/i.test(String(d.venta || ''));
+
   // Rearma el archivo con las columnas que espera el lector de ventas
   function aCsv(d) {
     const filas = d.filas ? d.filas.split('\n') : [];
     if (!filas.length || filas.length !== d.renglones) throw new Error('La venta llegó incompleta. Probá de nuevo.');
+    const soloDia = esProvisoria(d) ? d.dias.length - 1 : -1;   // los días vienen en orden: el último es el abierto
     const out = [COLUMNAS.join(';')];
     for (const f of filas) {
       const [dia, vend, cliente, cod, hl] = f.split(';');
       const a = d.arts[cod];
       if (!a || d.dias[dia] === undefined) throw new Error('La venta llegó con datos incompletos. Probá de nuevo.');
+      if (soloDia >= 0 && +dia !== soloDia) continue;
       out.push([+dia + 1, d.dias[dia], cliente, vend, d.vend[vend] || '', '', cod, a[0], a[1], a[2], '', a[3], a[4], '', a[5], String(hl).replace('.', ','), ''].join(';'));
     }
     return out.join('\n');
@@ -53,7 +58,8 @@ const VentaChess = (() => {
       btn.innerHTML = '⏳ Consultando...';
       const e = await pedir('estado', 60000);
       const aviso = `Venta de Chess, entrega ${fecha(e.entrega)}\n${e.venta} · ${Number(e.hl).toLocaleString('es-AR', { maximumFractionDigits: 2 })} HL · ${e.clientes} clientes\n${e.estado}\n\n` +
-        (prueba ? 'MODO PRUEBA: te muestro qué cambiaría, sin guardar nada. ¿Seguimos?' : '¿Cargar el mes completo en el Planificador?');
+        (prueba ? 'MODO PRUEBA: te muestro qué cambiaría, sin guardar nada. ¿Seguimos?' : esProvisoria(e) ? `Es un avance: se carga SOLO la entrega ${fecha(e.entrega)}. El mes completo se carga cuando la venta esté cerrada.\n\n¿Cargar?`
+          : (/^Cargando el mes/.test(e.estado) ? '⚠️ La planilla todavía está bajando el mes de Chess: conviene esperar unos minutos.\n\n' : '') + '¿Cargar el mes completo en el Planificador?');
       if (!confirm(aviso)) return;
 
       btn.innerHTML = '⏳ Leyendo SKUs, tareas y días de visita...';
