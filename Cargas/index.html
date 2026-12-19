@@ -30,6 +30,7 @@
   .cartel { border: 1px solid var(--ok); border-left-width: 6px; border-radius: 8px; padding: 12px 14px; margin: 0 0 14px; }
   .cartel strong { display: block; color: var(--ok); font-size: 1rem; }
   .cartel span { font-size: .95rem; }
+  .resultado { margin: 12px 0 0; padding: 12px; max-height: 360px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; font-size: .82rem; white-space: pre-wrap; overflow-wrap: anywhere; }
   .hidden { display: none !important; }
   a { color: var(--accent); }
 </style>
@@ -56,6 +57,15 @@
       <button class="btn" id="btn-maestro" disabled>Cargar maestro</button>
     </div>
     <div id="maestro-msg" class="msg"></div>
+  </div>
+
+  <div id="chess-prueba" class="card hidden">
+    <h2>Conexión con Chess</h2>
+    <p>Lee Chess y lo compara con el maestro y con la última Personalización de visitas. Es solo una prueba: no cambia ningún dato.</p>
+    <button class="btn" id="btn-chess">Probar conexión con Chess</button>
+    <button class="btn hidden" id="btn-chess-copiar">Copiar resultado</button>
+    <div id="chess-msg" class="msg" role="status"></div>
+    <pre id="chess-resultado" class="resultado hidden" tabindex="0"></pre>
   </div>
 </div>
 
@@ -220,11 +230,57 @@
   });
 
   // ==========================================================
+  // Prueba de conexión con Chess (Edge Function chess-prueba, solo lectura)
+  // ==========================================================
+  const btnChess = document.getElementById('btn-chess');
+  const btnChessCopiar = document.getElementById('btn-chess-copiar');
+  const chessMsg = document.getElementById('chess-msg');
+  const chessResultado = document.getElementById('chess-resultado');
+
+  btnChess.addEventListener('click', async () => {
+    btnChess.disabled = true;
+    btnChessCopiar.classList.add('hidden');
+    chessResultado.classList.add('hidden');
+    mostrar(chessMsg, 'Consultando Chess... Puede tardar un par de minutos. No cierres la página.');
+    try {
+      const { data, error } = await sb.functions.invoke('chess-prueba', { method: 'POST', body: {} });
+      let res = data;
+      if (error) {
+        const detalle = error.context && error.context.text ? await error.context.text().catch(() => '') : '';
+        try { res = JSON.parse(detalle); } catch (_) { res = null; }
+        if (!res) res = { error: error.message, estado: error.context && error.context.status, detalle };
+      }
+      const partes = ['visitas', 'clientes'].filter(k => res && res[k] && res[k].error);
+      chessResultado.textContent = JSON.stringify(res, null, 2);
+      chessResultado.classList.remove('hidden');
+      btnChessCopiar.classList.remove('hidden');
+      if (error || !res || res.error) mostrar(chessMsg, 'La prueba falló: ' + ((res && (res.error || res.message)) || 'sin respuesta'), 'err');
+      else if (partes.length) mostrar(chessMsg, 'Chess respondió, pero falló la parte de: ' + partes.join(' y ') + '.', 'err');
+      else mostrar(chessMsg, 'Chess respondió. Copiá el resultado y pegalo en el chat.', 'ok');
+    } catch (err) {
+      mostrar(chessMsg, 'La prueba falló: ' + err.message, 'err');
+    } finally {
+      btnChess.disabled = false;
+    }
+  });
+
+  btnChessCopiar.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(chessResultado.textContent);
+      mostrar(chessMsg, 'Resultado copiado.', 'ok');
+    } catch (_) {
+      getSelection().selectAllChildren(chessResultado);
+      mostrar(chessMsg, 'No se pudo copiar solo: el texto quedó seleccionado, copialo con Ctrl+C.', 'err');
+    }
+  });
+
+  // ==========================================================
   // Arranque: solo auditor
   // ==========================================================
   (async () => {
     const ok = await esAuditor();
     document.getElementById(ok ? 'contenido' : 'sin-permiso').classList.remove('hidden');
+    if (ok) document.getElementById('chess-prueba').classList.remove('hidden');
     if (ok) await leerCartelMaestro();
   })();
 </script>
