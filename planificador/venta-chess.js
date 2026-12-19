@@ -75,9 +75,9 @@ const VentaChess = (() => {
     }
   }
 
-  // Por ahora el botón aparece solo para auditores que entran con ?chess=1 o ?chess=prueba
+  // Solo auditores, igual que Cargar Archivo
   const btn = document.getElementById('btn-traer-chess');
-  if (btn && isAuditor && URL_PLANILLA && (modo === '1' || modo === 'prueba')) {
+  if (btn && isAuditor && URL_PLANILLA) {
     if (modo === 'prueba') btn.querySelector('span').textContent = 'Traer de Chess (prueba)';
     btn.style.display = '';
     btn.addEventListener('click', () => cargar(btn));
