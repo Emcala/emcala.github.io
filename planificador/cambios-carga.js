@@ -114,17 +114,18 @@ const CambiosCarga = (() => {
     return h;
   }
 
-  function mostrar(previa, payload) {
+  function mostrar(previa, payload, opciones) {
+    const titulo = opciones && opciones.prueba ? 'PRUEBA: qué cambiaría (no se guardó nada)' : 'Qué cambió con esta carga';
     try {
       const viejo = document.getElementById('cambios-carga');
       if (viejo) viejo.remove();
       const cuerpo = previa ? html(comparar(previa, payload))
-        : '<p style="margin:0">Las ventas se guardaron, pero no se pudo leer la venta anterior para comparar.</p>';
+        : `<p style="margin:0">${opciones && opciones.prueba ? 'No se guardó nada. No' : 'Las ventas se guardaron, pero no'} se pudo leer la venta anterior para comparar.</p>`;
       const fondo = document.createElement('div');
       fondo.id = 'cambios-carga';
       fondo.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(15,23,42,.6);display:flex;align-items:center;justify-content:center;padding:16px';
       fondo.innerHTML = `<div role="dialog" aria-modal="true" aria-label="Qué cambió con esta carga" style="background:#fff;color:#0f172a;border-radius:12px;width:min(640px,100%);max-height:88vh;display:flex;flex-direction:column;font-family:Barlow,sans-serif;font-size:14px">
-        <div style="padding:14px 16px;font-size:18px;font-weight:700;border-bottom:1px solid #e2e8f0">Qué cambió con esta carga</div>
+        <div style="padding:14px 16px;font-size:18px;font-weight:700;border-bottom:1px solid #e2e8f0">${titulo}</div>
         <div style="padding:14px 16px;overflow:auto">${cuerpo}</div>
         <div style="padding:12px 16px;border-top:1px solid #e2e8f0;text-align:right"><button type="button" style="background:#1B5FA8;color:#fff;border:0;border-radius:8px;padding:10px 22px;font-size:14px;font-weight:700;cursor:pointer">Cerrar</button></div>
       </div>`;

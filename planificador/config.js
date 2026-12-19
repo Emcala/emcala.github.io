@@ -14,6 +14,8 @@
     }
 
     const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzePqSmRPZhZJ9LPg6dWr50lf_uGvX8Tt09hbwqKiYJVOa8jt85lyGKRReZ-c_OxMcAcg/exec';
+    // Planilla "Venta Chess" (botón Traer de Chess). Solo responde a auditores con sesión.
+    const VENTA_CHESS_URL = 'https://script.google.com/macros/s/AKfycby5KMud_vaq6qxRevawU26-DbtfMyqbBYzaO3Fgo8ANJK-pgpDhPommQHlyiCpxhnLUcw/exec';
     // URL del servidor centralizado de Auth (corregida)
     const AUTH_URL = 'https://script.google.com/macros/s/AKfycbxtaLF6l7f_UEj8ypCZV_4LoPKJtgH44e5hvPxPceu7Ya_lI_WM3eaWqd2iSUJfEFfIzw/exec';
 

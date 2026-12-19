@@ -37,7 +37,8 @@
     }
 
     // Procesar texto CSV para MÚLTIPLES fechas a la vez
-    function parseCSVAndApply(csvText) {
+    // opciones.soloComparar: muestra qué cambiaría y no guarda nada
+    function parseCSVAndApply(csvText, opciones) {
       const dateInput = document.getElementById('date-input').value;
       const lines = csvText.split('\n');
       if (lines.length < 2) {
@@ -472,6 +473,10 @@
         return;
       }
       
+      if (opciones && opciones.soloComparar) {
+        return CambiosCarga.leerVentaPrevia(payload).then(previa => CambiosCarga.mostrar(previa, payload, { prueba: true }));
+      }
+
       // Actualizar la fecha del planificador a la más reciente del CSV
       const csvDates = Object.keys(allDatesSales).sort().reverse();
       if (csvDates.length > 0) {

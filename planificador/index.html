@@ -88,6 +88,7 @@
       </div>
       <button class="btn-action btn-outline" id="btn-archivar-ccc" style="border-color:#d97706; color:#d97706; display:none;" title="Archivar CCC de Cerveza al Histórico"><i class="fa-solid fa-box-archive"></i> Archivar CCC</button>
       <button class="btn-action btn-outline" id="btn-import-auto" style="border-color:var(--c-blue); color:var(--c-blue);"><i class="fa-solid fa-file-upload"></i> Cargar Archivo</button>
+      <button class="btn-action btn-outline" id="btn-traer-chess" style="display:none; border-color:#15803d; color:#15803d;"><i class="fa-solid fa-cloud-arrow-down"></i> <span>Traer de Chess</span></button>
       <input type="file" id="auto-file-input" style="display:none;" accept=".csv, .xlsx, .xls">
       <button class="btn-action btn-outline" id="btn-copy-img"><i class="fa-solid fa-camera"></i> Copiar Foto</button>
       <button class="btn-action btn-outline" id="btn-clear"><i class="fa-solid fa-trash"></i> Borrar Planificación</button>
@@ -199,14 +200,15 @@
 </div>
 
 
-  <script src="config.js?v=3"></script>
+  <script src="config.js?v=4"></script>
   <script src="calculations.js?v=3"></script>
   <script src="ui.js?v=3"></script>
   <script src="api.js?v=8"></script>
-  <script src="cambios-carga.js?v=1"></script>
-  <script src="csv-parser.js?v=11"></script>
+  <script src="cambios-carga.js?v=2"></script>
+  <script src="csv-parser.js?v=12"></script>
   <script src="carga-supabase.js?v=3"></script>
   <script src="main.js?v=9"></script>
+  <script src="venta-chess.js?v=1"></script>
   <script>
     EmcalaAuth.renderUserBadge('userBadgeContainer');
   </script>
