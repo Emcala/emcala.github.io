@@ -87,8 +87,6 @@
 <div class="hdr">
   <h1>EMCALA <span>| Vespertina</span></h1>
   <div class="hdr-right">
-    <button class="btn-refresh" id="btn-sync" onclick="sincronizar()" style="background: #10b981;" title="Regenerar datos con ventas actuales">🔄 Sincronizar</button>
-    <span id="last-sync" style="font-size:11px; font-weight:600; color:rgba(255,255,255,0.6); display:none;"></span>
     <span id="save-indicator" style="font-size:12px; font-weight:600; color:rgba(255,255,255,0.75); display:none;"></span>
     <input type="date" id="date-input">
     <div id="userBadgeContainer"></div>
@@ -100,160 +98,172 @@
 </div>
 
 <script>
-  const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzePqSmRPZhZJ9LPg6dWr50lf_uGvX8Tt09hbwqKiYJVOa8jt85lyGKRReZ-c_OxMcAcg/exec';
+  // La foto del día la saca la planilla Venta Chess a las 14:30 (lunes a viernes) y queda congelada en Supabase.
+  // Acá el supervisor marca a quién contactó y el JDV (por ahora, un auditor) completa su checklist.
+  const HABILITADA_SUPERVISORES_DESDE = '2027-01-04';   // hasta ese día, los supervisores ven un aviso
+  const CANALES = ['K+T', 'AS'];                         // MAYO y BDR (REF) no entran en la vespertina
 
+  const sb = EmcalaAuth.getSupabase();
   const session = EmcalaAuth.getSession();
   const isSupervisor = session && session.rol.toLowerCase() === 'supervisor';
-  const MY_SPV = session ? session.nombre.toUpperCase() : '';
 
   const dateInput = document.getElementById('date-input');
   const saveIndicator = document.getElementById('save-indicator');
+  const container = document.getElementById('app-container');
 
-  // ---------------------------------------------------------
-  // Control de guardados pendientes: mientras haya algo sin
-  // confirmar contra el servidor, se bloquea el cambio de fecha
-  // para no perder cambios a mitad de camino.
-  // ---------------------------------------------------------
   let pendingSaves = 0;
-
   function marcarPendiente() {
     pendingSaves++;
     dateInput.disabled = true;
     saveIndicator.style.display = 'inline';
     saveIndicator.textContent = '⏳ Guardando...';
   }
-
   function marcarGuardado(ok) {
     pendingSaves = Math.max(0, pendingSaves - 1);
     if (pendingSaves === 0) {
       dateInput.disabled = false;
       saveIndicator.textContent = ok === false ? '⚠️ Error al guardar' : '✅ Guardado';
-      setTimeout(() => { if (pendingSaves === 0) saveIndicator.style.display = 'none'; }, 2000);
+      setTimeout(() => { if (pendingSaves === 0) saveIndicator.style.display = 'none'; }, ok === false ? 6000 : 2000);
     }
   }
+  EmcalaAuth.registerDirtyCheck && EmcalaAuth.registerDirtyCheck(() => pendingSaves > 0);
 
-  function todayStr() {
+  function isoLocal(d) { return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+  function hoyStr() { return isoLocal(new Date()); }
+  function defaultFecha() {
     const d = new Date();
-    if (d.getDay() === 0) d.setDate(d.getDate() - 2); // Domingo -> Viernes
-    if (d.getDay() === 6) d.setDate(d.getDate() - 1); // Sábado -> Viernes
-    return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+    if (d.getDay() === 0) d.setDate(d.getDate() - 2);
+    if (d.getDay() === 6) d.setDate(d.getDate() - 1);
+    return isoLocal(d);
   }
-  dateInput.value = todayStr();
+  dateInput.value = defaultFecha();
 
-  function normalize(s) {
-    return String(s||'').normalize("NFD").replace(/[\u0300-\u036f]/g,"").toUpperCase().trim();
-  }
+  function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c])); }
+  function fmtFecha(iso) { return iso ? iso.split('-').reverse().join('/') : ''; }
+  function fmtHora(ts) { return new Date(ts).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Argentina/Buenos_Aires' }); }
+  function fmtNum(n) { return Number(n || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  // Con plan 0 no hay nada que cumplir: cuenta como 100%
+  function pct(real, plan) { return plan > 0 ? (real / plan) * 100 : 100; }
 
-  const lastSyncEl = document.getElementById('last-sync');
-
-  async function sincronizar() {
-    const fecha = dateInput.value;
-    if (!fecha) return;
-
-    const btn = document.getElementById('btn-sync');
-    btn.disabled = true;
-    const oldHtml = btn.innerHTML;
-    btn.innerHTML = '⏳ Sincronizando...';
-
-    try {
-      // 1. Regenerar filas con ventas actuales
-      const resp = await fetch(await EmcalaAuth.conToken(`${SCRIPT_URL}?req=generar_vespertina_manual&date=${fecha}`));
-      const result = await resp.json();
-      if (EmcalaAuth.sesionRechazada(result, 'No tenés permisos para generar la vespertina')) return;
-      if (result.status !== 'success') throw new Error(result.message || 'Error al regenerar');
-      
-      // 2. Releer y mostrar datos frescos
-      await cargar();
-
-      // 3. Mostrar timestamp de última sincronización
-      const now = new Date();
-      const hh = String(now.getHours()).padStart(2, '0');
-      const mm = String(now.getMinutes()).padStart(2, '0');
-      lastSyncEl.textContent = `Últ. sinc: ${hh}:${mm}`;
-      lastSyncEl.style.display = 'inline';
-    } catch (e) {
-      alert('Error al sincronizar: ' + e.message);
-    } finally {
-      btn.disabled = false;
-      btn.innerHTML = oldHtml;
-    }
+  function aviso(texto, color = '#d97706') {
+    container.innerHTML = `<div class="card" style="border-left:4px solid ${color}; padding:16px;"><p style="color:${color}; font-weight:600; font-size:14px;">${texto}</p></div>`;
   }
 
   async function cargar() {
-    const container = document.getElementById('app-container');
     const fecha = dateInput.value;
     if (!fecha) return;
-
     const [y, m, d] = fecha.split('-');
-    const dateObj = new Date(y, m - 1, d);
-    if (dateObj.getDay() === 0 || dateObj.getDay() === 6) {
-      container.innerHTML = `<div class="card" style="border-left: 4px solid #d97706; padding: 16px;">
-        <p style="color:#d97706; font-weight:600; font-size:14px;">Las vespertinas aplican únicamente de Lunes a Viernes.</p>
-      </div>`;
+    const dia = new Date(y, m - 1, d).getDay();
+    if (dia === 0 || dia === 6) { aviso('La vespertina es de lunes a viernes.'); return; }
+    if (isSupervisor && hoyStr() < HABILITADA_SUPERVISORES_DESDE) {
+      aviso(`La vespertina arranca el ${fmtFecha(HABILITADA_SUPERVISORES_DESDE)}. Ese día, desde las 14:30, vas a ver acá la venta de tu mesa.`, '#1B5FA8');
       return;
     }
-
     container.innerHTML = '<div class="loading">Cargando datos del día...</div>';
-    const spvParam = isSupervisor ? MY_SPV : 'ALL';
-
     try {
-      const resp = await fetch(await EmcalaAuth.conToken(`${SCRIPT_URL}?req=vespertina&date=${fecha}&spv=${encodeURIComponent(spvParam)}&_t=${Date.now()}`));
-      const result = await resp.json();
-      if (EmcalaAuth.sesionRechazada(result, 'Acceso no autorizado')) return;
-      if (result.status !== 'success') throw new Error(result.message || 'Error');
-      const rows = result.rows || [];
-
-      if (isSupervisor) {
-        renderVistaSpv(container, rows, fecha);
-      } else {
-        // Vista JDV/auditor: también trae el checklist propio
-        const respJdv = await fetch(await EmcalaAuth.conToken(`${SCRIPT_URL}?req=vespertina_jdv&date=${fecha}&_t=${Date.now()}`));
-        const resultJdv = await respJdv.json();
-        renderVistaJdv(container, rows, resultJdv.rows || [], fecha);
+      const [foto, contactos, prom, jdv] = await Promise.all([
+        sb.from('vespertina_foto').select('*').eq('fecha', fecha),
+        sb.from('vespertina_contacto').select('codigo,contactado,motivo,actualizado_por_nombre,actualizado_en').eq('fecha', fecha),
+        sb.from('promotores').select('vend_codigo,canal'),
+        isSupervisor ? Promise.resolve({ data: [] }) : sb.from('vespertina_jdv').select('*').eq('fecha', fecha)
+      ]);
+      const err = foto.error || contactos.error || prom.error || jdv.error;
+      if (err) throw new Error(err.message);
+      if (!foto.data.length) {
+        const esHoy = fecha === hoyStr();
+        aviso(esHoy ? 'La foto de hoy se saca a las 14:30. Volvé a entrar después de esa hora.' : 'No hay foto de la vespertina para ese día.', esHoy ? '#1B5FA8' : '#d97706');
+        return;
       }
+      const canal = {}, cont = {};
+      prom.data.forEach(p => { canal[String(p.vend_codigo)] = p.canal; });
+      contactos.data.forEach(c => { cont[c.codigo] = c; });
+      const rows = foto.data.map(r => {
+        const c = cont[r.codigo] || {};
+        const f1Plan = Number(r.f1_plan), f1Real = Number(r.f1_real), f2Plan = Number(r.f2_plan), f2Real = Number(r.f2_real);
+        const p1 = pct(f1Real, f1Plan), p2 = pct(f2Real, f2Plan);
+        return { codigo: r.codigo, promotor: r.promotor, spv: r.supervisor, canal: canal[r.codigo] || '', f1Plan, f1Real, f2Plan, f2Real,
+          p1, p2, promedio: (p1 + p2) / 2, cumpleAmbos: r.cumple === true, contactado: c.contactado === true, motivo: c.motivo || '',
+          quien: c.actualizado_por_nombre || '' };
+      }).sort((a, b) => a.promotor.localeCompare(b.promotor));
+      const info = { fecha, entrega: foto.data[0].entrega, fotoEn: foto.data.reduce((a, r) => r.foto_en > a ? r.foto_en : a, '') };
+      if (isSupervisor) renderVistaSpv(rows, info);
+      else renderVistaJdv(rows, (jdv.data || [])[0] || {}, info);
     } catch (e) {
-      container.innerHTML = `<div class="card"><p style="color:#dc2626;">Error al cargar: ${e.message}</p></div>`;
+      aviso('Error al cargar: ' + esc(e.message), '#dc2626');
+    }
+  }
+
+  function lineaFoto(info) {
+    return `Venta al ${fmtFecha(info.fecha).slice(0, 5)} a las ${fmtHora(info.fotoEn)} · entrega ${fmtFecha(info.entrega)}`;
+  }
+
+  // Los 2 de mayor desvío (menor % promedio) entre los que no cumplen
+  function prioritariosDe(filas) {
+    return filas.filter(r => !r.cumpleAmbos).sort((a, b) => a.promedio - b.promedio).slice(0, 2);
+  }
+
+  // ---------------- Guardado de contactos ----------------
+  let cola = {}, timer = null, guardando = false, uid = null;
+  async function miId() {
+    if (!uid) { const { data } = await sb.auth.getUser(); uid = data && data.user ? data.user.id : null; }
+    return uid;
+  }
+  function encolar(fecha, codigo, contactado, motivo) {
+    if (!cola[codigo]) marcarPendiente();
+    cola[codigo] = { fecha, codigo, contactado, motivo };
+    clearTimeout(timer);
+    timer = setTimeout(vaciarCola, 1200);
+  }
+  async function vaciarCola() {
+    if (guardando) { clearTimeout(timer); timer = setTimeout(vaciarCola, 800); return; }
+    const lote = Object.values(cola);
+    if (!lote.length) return;
+    cola = {}; guardando = true;
+    let ok = false;
+    try {
+      const id = await miId();
+      if (!id) throw new Error('Sesión vencida: volvé a entrar al Portal.');
+      const ahora = new Date().toISOString();
+      const { error } = await sb.from('vespertina_contacto').upsert(lote.map(x => ({ ...x, actualizado_por: id,
+        actualizado_por_nombre: session.nombre, actualizado_en: ahora })), { onConflict: 'fecha,codigo' });
+      if (error) throw new Error(error.message);
+      ok = true;
+    } catch (e) {
+      console.error('Error guardando contacto:', e);
+      alert('No se pudo guardar: ' + e.message);
+    } finally {
+      guardando = false;
+      lote.forEach(() => marcarGuardado(ok));
+      if (Object.keys(cola).length) { clearTimeout(timer); timer = setTimeout(vaciarCola, 800); }
     }
   }
 
   // =========================================================
-  // VISTA SPV — su propia mesa
+  // VISTA SUPERVISOR — su mesa
   // =========================================================
-  function renderVistaSpv(container, rows, fecha) {
-    // Calcular porcentajes para identificar a los de mayor desvío
-    rows.forEach(r => {
-      r.p1 = r.f1Plan > 0 ? Math.round((r.f1Real/r.f1Plan)*100) : 0;
-      r.p2 = r.f2Plan > 0 ? Math.round((r.f2Real/r.f2Plan)*100) : 0;
-      r.promedio = (r.p1 + r.p2) / 2;
-    });
-
-    const cumplen = rows.filter(r => r.cumpleAmbos === true).length;
-    const aContactar = rows.filter(r => r.cumpleAmbos !== true);
-    
-    // De los que no cumplen, ordenamos por promedio de menor a mayor y tomamos máx 2
-    const prioritarios = [...aContactar].sort((a, b) => a.promedio - b.promedio).slice(0, 2);
-    prioritarios.forEach(p => p.esPrioritario = true);
-
-    const prioritariosContactados = prioritarios.filter(r => r.contactado === true).length;
-    const totalYaContactados = aContactar.filter(r => r.contactado === true).length;
-    
-    // Nivel 1 se logra al contactar obligatoriamente a los 2 peores
-    const nivel1 = prioritarios.length > 0 ? (prioritariosContactados === prioritarios.length) : true;
+  function renderVistaSpv(rows, info) {
+    const editable = info.fecha === hoyStr();
+    const prioritarios = prioritariosDe(rows);
+    const esPrio = new Set(prioritarios.map(r => r.codigo));
+    const aContactar = rows.filter(r => !r.cumpleAmbos);
+    const prioContactados = prioritarios.filter(r => r.contactado).length;
+    const nivel1 = prioritarios.length === 0 || prioContactados === prioritarios.length;
+    const mesa = [...new Set(rows.map(r => r.spv))].join(', ');
 
     let html = `
       <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
           <div>
-            <div class="card-title">Reunión vespertina — Mesa ${rows[0]?.spv || MY_SPV}</div>
-            <div class="card-sub">${fecha}</div>
+            <div class="card-title">Reunión vespertina — Mesa ${esc(mesa)}</div>
+            <div class="card-sub">${lineaFoto(info)}${editable ? '' : ' · solo lectura'}</div>
           </div>
-          <span class="badge ${nivel1 ? 'n1' : 'n0'}">${nivel1 ? 'Nivel 1 — 100%' : 'Nivel 0 — 0%'}</span>
+          <span id="badge-nivel" class="badge ${nivel1 ? 'n1' : 'n0'}">${nivel1 ? 'Nivel 1 — 100%' : 'Nivel 0 — 0%'}</span>
         </div>
         <div class="stats-grid">
           <div class="stat"><div class="stat-label">Promotores</div><div class="stat-value">${rows.length}</div></div>
-          <div class="stat"><div class="stat-label">Cumplen focos</div><div class="stat-value">${cumplen}</div></div>
-          <div class="stat"><div class="stat-label">Obligatorios a llamar</div><div class="stat-value">${prioritarios.length - prioritariosContactados}</div></div>
-          <div class="stat"><div class="stat-label">Total contactados</div><div class="stat-value">${totalYaContactados}</div></div>
+          <div class="stat"><div class="stat-label">Cumplen focos</div><div class="stat-value">${rows.length - aContactar.length}</div></div>
+          <div class="stat"><div class="stat-label">Obligatorios a llamar</div><div class="stat-value" id="st-oblig">${prioritarios.length - prioContactados}</div></div>
+          <div class="stat"><div class="stat-label">Total contactados</div><div class="stat-value" id="st-cont">${aContactar.filter(r => r.contactado).length}</div></div>
         </div>
         <div class="table-responsive">
           <table>
@@ -261,373 +271,172 @@
               <th>Promotor</th><th>Foco 1 real/plan</th><th>%</th><th>Foco 2 real/plan</th><th>%</th><th>Obligatorio</th><th>Contactado</th><th>Motivo del desvío</th>
             </tr></thead>
             <tbody>`;
-
     rows.forEach(r => {
-      const necesita = r.cumpleAmbos !== true;
-      const esOblig = r.esPrioritario === true;
+      const necesita = !r.cumpleAmbos, oblig = esPrio.has(r.codigo), dis = editable ? '' : 'disabled';
       html += `<tr>
-        <td style="font-weight:600;">${r.promotor}</td>
-        <td>${r.f1Real} / ${r.f1Plan}</td>
-        <td class="${r.p1>=100?'ok':'bad'}">${r.p1}%</td>
-        <td>${r.f2Real} / ${r.f2Plan}</td>
-        <td class="${r.p2>=100?'ok':'bad'}">${r.p2}%</td>
-        <td>${esOblig ? '<span style="color:#dc2626; font-size:10px; font-weight:800; text-transform:uppercase;">⚠️ Llamar</span>' : '—'}</td>
-        <td>${necesita ? `<input type="checkbox" data-prom="${r.promotor}" class="chk-contacto" ${r.contactado?'checked':''}>` : '—'}</td>
-        <td>${necesita ? `<input type="text" data-prom="${r.promotor}" class="txt-motivo" placeholder="${esOblig ? 'Motivo (Obligatorio)' : 'Opcional'}" value="${r.motivo||''}">` : '—'}</td>
+        <td style="font-weight:600;">${esc(r.promotor)}</td>
+        <td>${fmtNum(r.f1Real)} / ${fmtNum(r.f1Plan)}</td>
+        <td class="${r.p1 >= 100 ? 'ok' : 'bad'}">${Math.round(r.p1)}%</td>
+        <td>${fmtNum(r.f2Real)} / ${fmtNum(r.f2Plan)}</td>
+        <td class="${r.p2 >= 100 ? 'ok' : 'bad'}">${Math.round(r.p2)}%</td>
+        <td>${oblig ? '<span style="color:#dc2626; font-size:10px; font-weight:800; text-transform:uppercase;">⚠️ Llamar</span>' : '—'}</td>
+        <td>${necesita ? `<input type="checkbox" data-cod="${esc(r.codigo)}" class="chk-contacto" ${r.contactado ? 'checked' : ''} ${dis}>` : '—'}</td>
+        <td>${necesita ? `<input type="text" data-cod="${esc(r.codigo)}" class="txt-motivo" maxlength="300" placeholder="${oblig ? 'Motivo (obligatorio)' : 'Opcional'}" value="${esc(r.motivo)}" ${dis}>` : '—'}</td>
       </tr>`;
     });
-
     html += `</tbody></table></div>
-        <div class="save-hint">Los cambios se guardan automáticamente. Es <b>obligatorio</b> contactar y detallar el motivo de los 2 promotores con mayor desvío.</div>
+        <div class="save-hint">${editable ? 'Los cambios se guardan solos. Es <b>obligatorio</b> contactar y detallar el motivo de los 2 promotores con mayor desvío.' : 'Solo se puede marcar el día de hoy.'}</div>
       </div>`;
     container.innerHTML = html;
+    if (!editable) return;
 
-    // Cola global de actualizaciones para la vespertina
-    let updateQueue = {};
-    let saveTimeout = null;
-    let isSaving = false;
-
-    function queueUpdate(prom, fecha, contactado, motivo) {
-      updateQueue[prom] = { promotor: prom, fecha, contactado, motivo };
-      marcarPendiente();
-      clearTimeout(saveTimeout);
-      saveTimeout = setTimeout(processVespertinaQueue, 2000); // 2 segundos de debounce global
-    }
-
-    async function processVespertinaQueue() {
-      if (Object.keys(updateQueue).length === 0) return;
-      if (isSaving) {
-        // Si ya está guardando, posponer
-        clearTimeout(saveTimeout);
-        saveTimeout = setTimeout(processVespertinaQueue, 1000);
-        return;
-      }
-      
-      const payload = Object.values(updateQueue);
-      // Limpiar cola inmediatamente para capturar nuevos cambios mientras se guarda
-      updateQueue = {};
-      isSaving = true;
-      
-      try {
-        let retries = 0;
-        let success = false;
-        let result = null;
-        
-        while (retries < 3 && !success) {
-          const resp = await fetch(SCRIPT_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({ req: 'vespertina_update_batch', token: await EmcalaAuth.getAccessToken(), updates: payload })
-          });
-          result = await resp.json();
-          
-          if (result.status === 'error' && result.retryable) {
-            retries++;
-            console.log(`Servidor ocupado. Reintento ${retries}/3...`);
-            await new Promise(r => setTimeout(r, 1500 * retries + Math.random() * 1000));
-          } else {
-            success = true;
-          }
-        }
-        marcarGuardado(result && result.status === 'success');
-      } catch (e) {
-        console.error('Error guardando contacto:', e);
-        marcarGuardado(false);
-      } finally {
-        isSaving = false;
-        // Si entraron nuevos mientras guardábamos, procesar
-        if (Object.keys(updateQueue).length > 0) {
-          clearTimeout(saveTimeout);
-          saveTimeout = setTimeout(processVespertinaQueue, 1000);
-        }
-      }
-    }
-
-    container.querySelectorAll('.chk-contacto').forEach(el => {
-      el.addEventListener('change', e => {
-        queueUpdate(e.target.dataset.prom, fecha, e.target.checked, getMotivo(e.target.dataset.prom));
-      });
-    });
-    
-    container.querySelectorAll('.txt-motivo').forEach(el => {
-      el.addEventListener('input', e => {
-        const chk = container.querySelector(`.chk-contacto[data-prom="${e.target.dataset.prom}"]`);
-        queueUpdate(e.target.dataset.prom, fecha, chk ? chk.checked : false, e.target.value);
-      });
-    });
-
-    function getMotivo(prom) {
-      const el = container.querySelector(`.txt-motivo[data-prom="${prom}"]`);
-      return el ? el.value : '';
-    }
+    const motivo = cod => { const el = container.querySelector(`.txt-motivo[data-cod="${cod}"]`); return el ? el.value : ''; };
+    const marcado = cod => { const el = container.querySelector(`.chk-contacto[data-cod="${cod}"]`); return el ? el.checked : false; };
+    container.querySelectorAll('.chk-contacto').forEach(el => el.addEventListener('change', e => {
+      const cod = e.target.dataset.cod;
+      encolar(info.fecha, cod, e.target.checked, motivo(cod));
+      rows.forEach(r => { if (r.codigo === cod) r.contactado = e.target.checked; });
+      const hechos = prioritarios.filter(r => r.contactado).length, n1 = prioritarios.length === 0 || hechos === prioritarios.length;
+      const b = document.getElementById('badge-nivel');
+      b.className = 'badge ' + (n1 ? 'n1' : 'n0'); b.textContent = n1 ? 'Nivel 1 — 100%' : 'Nivel 0 — 0%';
+      document.getElementById('st-oblig').textContent = prioritarios.length - hechos;
+      document.getElementById('st-cont').textContent = aContactar.filter(r => r.contactado).length;
+    }));
+    container.querySelectorAll('.txt-motivo').forEach(el => el.addEventListener('input', e => {
+      const cod = e.target.dataset.cod;
+      encolar(info.fecha, cod, marcado(cod), e.target.value);
+    }));
   }
 
   // =========================================================
   // VISTA JDV / AUDITOR — todas las mesas
   // =========================================================
-  function renderVistaJdv(container, rowsRaw, jdvRows, fecha) {
-    // Filtro MAYO y BDR
-    const rows = rowsRaw.filter(r => {
-      const s = normalize(r.spv || '');
-      return !s.includes('MAYO') && !s.includes('BDR');
-    });
-
-    // Calculamos el % de cumplimiento de todos para poder ordenar
-    rows.forEach(r => {
-      r.p1 = r.f1Plan > 0 ? (r.f1Real/r.f1Plan)*100 : 0;
-      r.p2 = r.f2Plan > 0 ? (r.f2Real/r.f2Plan)*100 : 0;
-      r.promedio = (r.p1 + r.p2) / 2;
-    });
-
-    function getEstructura(spv) {
-      const s = normalize(spv || '');
-      if (s.includes('ARES')) return 'AS';
-      return 'K+T';
-    }
-
+  function renderVistaJdv(todas, jdv, info) {
+    const rows = todas.filter(r => CANALES.includes(r.canal));
     const mesas = {};
     rows.forEach(r => {
-      if (!mesas[r.spv]) mesas[r.spv] = { promotores:0, sumaPct:0, filas:[] };
-      mesas[r.spv].promotores++;
-      mesas[r.spv].sumaPct += r.promedio;
-      mesas[r.spv].filas.push(r);
+      const m = mesas[r.spv] || (mesas[r.spv] = { filas: [], canales: {} });
+      m.filas.push(r);
+      m.canales[r.canal] = (m.canales[r.canal] || 0) + 1;
     });
-
     Object.keys(mesas).forEach(spv => {
       const m = mesas[spv];
-      m.pctMesa = Math.round(m.sumaPct / m.promotores);
-      
-      const aContactar = m.filas.filter(r => r.cumpleAmbos !== true);
-      const prioritarios = [...aContactar].sort((a, b) => a.promedio - b.promedio).slice(0, 2);
-      m.prioritariosNoContactados = prioritarios.filter(r => r.contactado !== true);
-      
-      m.pendientes = m.prioritariosNoContactados.length;
-      m.cerrada = prioritarios.length === 0 || m.pendientes === 0;
+      m.canal = Object.keys(m.canales).sort((a, b) => m.canales[b] - m.canales[a])[0];
+      m.pctMesa = Math.round(m.filas.reduce((a, r) => a + r.promedio, 0) / m.filas.length);
+      const prio = prioritariosDe(m.filas);
+      m.pendientesFilas = prio.filter(r => !r.contactado);
+      m.cerrada = m.pendientesFilas.length === 0;
+      m.contactados = m.filas.filter(r => !r.cumpleAmbos && r.contactado).length;
     });
-
-    const spvList = Object.keys(mesas);
+    const spvList = Object.keys(mesas).sort();
     const cerradas = spvList.filter(s => mesas[s].cerrada).length;
-    const promedio = spvList.length ? Math.round(spvList.reduce((a,s)=>a+mesas[s].pctMesa,0)/spvList.length) : 0;
+    const promedio = spvList.length ? Math.round(spvList.reduce((a, s) => a + mesas[s].pctMesa, 0) / spvList.length) : 0;
+
+    const detalle = r => {
+      const d = [];
+      if (r.p1 < 100) d.push(`F1 / P. ${fmtNum(r.f1Plan)} / R. ${fmtNum(r.f1Real)}`);
+      if (r.p2 < 100) d.push(`F2 / P. ${fmtNum(r.f2Plan)} / R. ${fmtNum(r.f2Real)}`);
+      return d.join(' | ');
+    };
+    const tablaCanal = canal => {
+      const lista = spvList.filter(s => mesas[s].canal === canal);
+      let h = `<h4 style="margin-top:16px; margin-bottom:8px; color:#1e293b; font-size:14px;">Canal ${canal}</h4>
+        <div class="table-responsive"><table>
+          <thead><tr><th>SPV</th><th>Promotores</th><th>% cumpl. mesa</th><th>Contactados</th><th>Pend. obligatorios</th><th>Vespertina SPV</th></tr></thead><tbody>`;
+      if (!lista.length) h += `<tr><td colspan="6" style="color:#94a3b8;">Sin mesas</td></tr>`;
+      lista.forEach(spv => {
+        const m = mesas[spv];
+        const cls = m.pctMesa >= 90 ? 'ok' : (m.pctMesa >= 70 ? 'warn' : 'bad');
+        let pend = '—';
+        if (m.pendientesFilas.length) {
+          const det = m.pendientesFilas.map(r => `<b>${esc(r.promotor)}</b><br><span style="color:#64748b; font-size:10px;">${detalle(r)}</span>`)
+            .join('<hr style="margin:4px 0; border:none; border-top:1px solid #e2e8f0;">');
+          pend = `<details style="cursor:pointer;"><summary style="color:#dc2626; font-weight:700; outline:none;">${m.pendientesFilas.length} pendientes</summary>
+            <div style="margin-top:4px; font-size:11px; background:#fff; padding:6px; border:1px solid #e2e8f0; border-radius:4px; box-shadow:0 2px 4px rgba(0,0,0,0.1); width:max-content; max-width:220px;">${det}</div></details>`;
+        }
+        h += `<tr><td style="font-weight:600;">${esc(spv)}</td><td>${m.filas.length}</td><td class="${cls}">${m.pctMesa}%</td>
+          <td>${m.contactados}</td><td>${pend}</td><td class="${m.cerrada ? 'ok' : 'bad'}">${m.cerrada ? '✔' : '✘'}</td></tr>`;
+      });
+      return h + `</tbody></table></div>`;
+    };
 
     let html = `
       <div class="card">
         <div class="card-title">Reunión vespertina — JDV / SDV</div>
-        <div class="card-sub">${fecha} · Todas las mesas (Filtrado)</div>
+        <div class="card-sub">${lineaFoto(info)} · todas las mesas (sin MAYO ni BDR)</div>
         <div class="stats-grid">
           <div class="stat"><div class="stat-label">Mesas (SPV)</div><div class="stat-value">${spvList.length}</div></div>
           <div class="stat"><div class="stat-label">Vespertinas cerradas</div><div class="stat-value">${cerradas}/${spvList.length}</div></div>
           <div class="stat"><div class="stat-label">Cumplimiento promedio</div><div class="stat-value">${promedio}%</div></div>
         </div>
+        ${CANALES.map(tablaCanal).join('')}
+      </div>`;
 
-        <h4 style="margin-top:16px; margin-bottom:8px; color:#1e293b; font-size:14px;">Canal K+T</h4>
-        <div class="table-responsive">
-          <table>
-            <thead><tr><th>SPV</th><th>Promotores</th><th>% cumpl. mesa</th><th>Pend. contacto</th><th>Vespertina SPV</th></tr></thead>
-            <tbody>`;
-
-    spvList.filter(s => getEstructura(s) === 'K+T').forEach(spv => {
-      const m = mesas[spv];
-      const colorClass = m.pctMesa>=90?'ok':(m.pctMesa>=70?'warn':'bad');
-      
-      let pendientesHtml = '—';
-      if (m.pendientes > 0) {
-        const detalles = m.prioritariosNoContactados.map(r => {
-          let d = [];
-          if(r.p1<100) d.push(`F1 / P. ${r.f1Plan} / R. ${r.f1Real}`);
-          if(r.p2<100) d.push(`F2 / P. ${r.f2Plan} / R. ${r.f2Real}`);
-          return `<b>${r.promotor}</b><br><span style="color:#64748b; font-size:10px;">${d.join(' | ')}</span>`;
-        }).join('<hr style="margin:4px 0; border:none; border-top:1px solid #e2e8f0;">');
-        
-        pendientesHtml = `
-          <details style="cursor:pointer; position:relative;">
-            <summary style="color:#dc2626; font-weight:700; outline:none;">${m.pendientes} pendientes</summary>
-            <div style="margin-top:4px; font-size:11px; background:#fff; padding:6px; border:1px solid #e2e8f0; border-radius:4px; box-shadow:0 2px 4px rgba(0,0,0,0.1); width:max-content; max-width:200px;">
-              ${detalles}
-            </div>
-          </details>`;
-      }
-
-      html += `<tr>
-        <td style="font-weight:600;">${spv}</td>
-        <td>${m.promotores}</td>
-        <td class="${colorClass}">${m.pctMesa}%</td>
-        <td>${pendientesHtml}</td>
-        <td class="${m.cerrada?'ok':'bad'}">${m.cerrada ? '✔' : '✘'}</td>
-      </tr>`;
-    });
-
-    html += `</tbody></table></div>
-
-        <h4 style="margin-top:16px; margin-bottom:8px; color:#1e293b; font-size:14px;">Canal AS</h4>
-        <div class="table-responsive">
-          <table>
-            <thead><tr><th>SPV</th><th>Promotores</th><th>% cumpl. mesa</th><th>Pend. contacto</th><th>Vespertina SPV</th></tr></thead>
-            <tbody>`;
-
-    spvList.filter(s => getEstructura(s) === 'AS').forEach(spv => {
-      const m = mesas[spv];
-      const colorClass = m.pctMesa>=90?'ok':(m.pctMesa>=70?'warn':'bad');
-      
-      let pendientesHtml = '—';
-      if (m.pendientes > 0) {
-        const detalles = m.prioritariosNoContactados.map(r => {
-          let d = [];
-          if(r.p1<100) d.push(`F1 / P. ${r.f1Plan} / R. ${r.f1Real}`);
-          if(r.p2<100) d.push(`F2 / P. ${r.f2Plan} / R. ${r.f2Real}`);
-          return `<b>${r.promotor}</b><br><span style="color:#64748b; font-size:10px;">${d.join(' | ')}</span>`;
-        }).join('<hr style="margin:4px 0; border:none; border-top:1px solid #e2e8f0;">');
-        
-        pendientesHtml = `
-          <details style="cursor:pointer; position:relative;">
-            <summary style="color:#dc2626; font-weight:700; outline:none;">${m.pendientes} pendientes</summary>
-            <div style="margin-top:4px; font-size:11px; background:#fff; padding:6px; border:1px solid #e2e8f0; border-radius:4px; box-shadow:0 2px 4px rgba(0,0,0,0.1); width:max-content; max-width:200px;">
-              ${detalles}
-            </div>
-          </details>`;
-      }
-
-      html += `<tr>
-        <td style="font-weight:600;">${spv}</td>
-        <td>${m.promotores}</td>
-        <td class="${colorClass}">${m.pctMesa}%</td>
-        <td>${pendientesHtml}</td>
-        <td class="${m.cerrada?'ok':'bad'}">${m.cerrada ? '✔' : '✘'}</td>
-      </tr>`;
-    });
-
-    html += `</tbody></table></div></div>`;
-
-    // ANÁLISIS AUTOMÁTICO INTEGRADO POR CANAL
-    if (rows.length > 0) {
-      function renderList(title, arr, titleColor, textColor, bgColor, borderColor) {
-        if(arr.length===0) return `<div style="background:${bgColor}; padding:12px; border-radius:8px; border:1px solid ${borderColor};"><span style="color:${textColor}; font-size:12px;">Sin datos</span></div>`;
-        return `
-          <div style="background:${bgColor}; padding:12px; border-radius:8px; border:1px solid ${borderColor};">
-            <strong style="color:${titleColor}; font-size:12px;">${title}</strong>
-            <ul style="margin-top:8px; padding-left:16px; font-size:12px; color:${textColor}; display:flex; flex-direction:column; gap:6px;">
-              ${arr.map(r => `<li>
-                <b>${r.promotor}</b> (${Math.round(r.promedio)}%)<br>
-                <span style="font-size:10.5px; opacity:0.85;">F1 / P. ${r.f1Plan} / R. ${r.f1Real} | F2 / P. ${r.f2Plan} / R. ${r.f2Real}</span>
-              </li>`).join('')}
-            </ul>
-          </div>`;
-      }
-
-      function renderOportunidades(title, arr, titleColor, textColor, bgColor, borderColor) {
-        if(arr.length===0) return `<div style="background:${bgColor}; padding:12px; border-radius:8px; border:1px solid ${borderColor};"><span style="color:${textColor}; font-size:12px;">Sin desvíos</span></div>`;
-        return `
-          <div style="background:${bgColor}; padding:12px; border-radius:8px; border:1px solid ${borderColor};">
-            <strong style="color:${titleColor}; font-size:12px;">${title}</strong>
-            <ul style="margin-top:8px; padding-left:16px; font-size:12px; color:${textColor}; display:flex; flex-direction:column; gap:6px;">
-              ${arr.map(r => {
-                let desvioStr = '';
-                if (r.p1 < 100 && r.p2 < 100) desvioStr = `Desvío F1 (${Math.round(r.p1)}%) y F2 (${Math.round(r.p2)}%)`;
-                else if (r.p1 < 100) desvioStr = `Desvío F1 (${Math.round(r.p1)}%)`;
-                else if (r.p2 < 100) desvioStr = `Desvío F2 (${Math.round(r.p2)}%)`;
-                else desvioStr = `Desvío global`;
-                
-                return `<li>
-                  <b>${r.promotor}</b> — ${desvioStr}<br>
-                  <span style="font-size:10.5px; opacity:0.85;">F1 / P. ${r.f1Plan} / R. ${r.f1Real} | F2 / P. ${r.f2Plan} / R. ${r.f2Real}</span>
-                </li>`;
-              }).join('')}
-            </ul>
-          </div>`;
-      }
-
-      const getTopBottom = (canalRows) => {
-        const sorted = [...canalRows].sort((a,b) => b.promedio - a.promedio);
-        const mejores = sorted.filter(r => r.cumpleAmbos).slice(0, 3);
-        const peores = sorted.filter(r => !r.cumpleAmbos).reverse().slice(0, 3);
-        return { mejores, peores };
+    if (rows.length) {
+      const lista = (title, arr, tc, xc, bg, bc, vacio, conDesvio) => {
+        if (!arr.length) return `<div style="background:${bg}; padding:12px; border-radius:8px; border:1px solid ${bc};"><span style="color:${xc}; font-size:12px;">${vacio}</span></div>`;
+        return `<div style="background:${bg}; padding:12px; border-radius:8px; border:1px solid ${bc};">
+          <strong style="color:${tc}; font-size:12px;">${title}</strong>
+          <ul style="margin-top:8px; padding-left:16px; font-size:12px; color:${xc}; display:flex; flex-direction:column; gap:6px;">
+          ${arr.map(r => {
+            let t = `(${Math.round(r.promedio)}%)`;
+            if (conDesvio) t = r.p1 < 100 && r.p2 < 100 ? `— Desvío F1 (${Math.round(r.p1)}%) y F2 (${Math.round(r.p2)}%)` : r.p1 < 100 ? `— Desvío F1 (${Math.round(r.p1)}%)` : `— Desvío F2 (${Math.round(r.p2)}%)`;
+            return `<li><b>${esc(r.promotor)}</b> ${t}<br><span style="font-size:10.5px; opacity:0.85;">F1 / P. ${fmtNum(r.f1Plan)} / R. ${fmtNum(r.f1Real)} | F2 / P. ${fmtNum(r.f2Plan)} / R. ${fmtNum(r.f2Real)}</span></li>`;
+          }).join('')}</ul></div>`;
       };
-      
-      const kt = getTopBottom(rows.filter(r => getEstructura(r.spv) === 'K+T'));
-      const as = getTopBottom(rows.filter(r => getEstructura(r.spv) === 'AS'));
-
+      const bloque = canal => {
+        const s = rows.filter(r => r.canal === canal).sort((a, b) => b.promedio - a.promedio);
+        const mejores = s.filter(r => r.cumpleAmbos).slice(0, 3), peores = s.filter(r => !r.cumpleAmbos).reverse().slice(0, 3);
+        return `<h5 style="margin-top:8px; color:#1e293b; font-size:13px; font-weight:700; border-bottom:1px solid #e2e8f0; padding-bottom:4px;">Canal ${canal}</h5>
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:12px;">
+            ${lista('🏆 Mejores resultados', mejores, '#166534', '#15803d', '#f0fdf4', '#bbf7d0', 'Sin datos', false)}
+            ${lista('⚠️ Mayores oportunidades', peores, '#991b1b', '#b91c1c', '#fef2f2', '#fecaca', 'Sin desvíos', true)}
+          </div>`;
+      };
       html += `
-      <div class="card" style="background: linear-gradient(145deg, #ffffff, #f8fafc); border: 1px solid #e2e8f0; margin-bottom: 4px;">
-        <div class="card-title">✨ Resultados del Día</div>
+      <div class="card" style="background:linear-gradient(145deg, #ffffff, #f8fafc); border:1px solid #e2e8f0;">
+        <div class="card-title">✨ Resultados del día</div>
         <div style="font-size:13px; color:#475569; margin-top:12px; display:flex; flex-direction:column; gap:12px;">
-          <div>
-            <strong style="color:#059669;">🚀 Fortalezas y Contexto:</strong>
-            <p style="margin-top:4px;">El cumplimiento general de la jornada es del <b>${promedio}%</b>.</p>
-          </div>
-          
-          <h5 style="margin-top:4px; color:#1e293b; font-size:13px; font-weight:700; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px;">Canal K+T</h5>
-          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:12px;">
-            ${renderList('🏆 Mejores Resultados', kt.mejores, '#166534', '#15803d', '#f0fdf4', '#bbf7d0')}
-            ${renderOportunidades('⚠️ Mayores oportunidades', kt.peores, '#991b1b', '#b91c1c', '#fef2f2', '#fecaca')}
-          </div>
-          
-          <h5 style="margin-top:8px; color:#1e293b; font-size:13px; font-weight:700; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px;">Canal AS</h5>
-          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:12px;">
-            ${renderList('🏆 Mejores Resultados', as.mejores, '#166534', '#15803d', '#f0fdf4', '#bbf7d0')}
-            ${renderOportunidades('⚠️ Mayores oportunidades', as.peores, '#991b1b', '#b91c1c', '#fef2f2', '#fecaca')}
-          </div>
+          <p>El cumplimiento general de la jornada es del <b>${promedio}%</b>.</p>
+          ${CANALES.map(bloque).join('')}
         </div>
       </div>`;
     }
 
-    // Checklist general JDV (Único por día)
-    const existente = jdvRows.find(j => normalize(j.spv) === 'GENERAL') || jdvRows[0] || {};
     html += `
-      <div class="card" data-spv="GENERAL" style="margin-bottom: 16px;">
-        <div class="card-title">📝 Acciones para mañana y Cierre</div>
-        <div class="card-sub">Estructura general de la reunión</div>
-        <label class="jdv-check"><input type="checkbox" class="c1" ${existente.revision?'checked':''}> Revisión de resultados del día</label>
-        <label class="jdv-check"><input type="checkbox" class="c2" ${existente.analisis?'checked':''}> Análisis de desvíos relevantes</label>
-        <label class="jdv-check"><input type="checkbox" class="c3" ${existente.alineacion?'checked':''}> Alineación de prioridades y KPI a planificar para la jornada siguiente</label>
-        
-        <h5 style="margin-top:16px; margin-bottom:8px; font-size:13px; color:#1e293b;">Plan de Acción (Opcional)</h5>
-        <textarea class="notas" style="min-height:90px;" placeholder="Ej:&#10;K+T: García Maira -> reforzar Foco I / revisar ejecución.&#10;AS: Miño Renzo -> revisar cumplimiento Foco II.">${existente.notas||''}</textarea>
+      <div class="card" id="jdv-card" style="margin-bottom:16px;">
+        <div class="card-title">📝 Acciones para mañana y cierre</div>
+        <div class="card-sub">Estructura general de la reunión${jdv.jdv ? ' · última edición: ' + esc(jdv.jdv) : ''}</div>
+        <label class="jdv-check"><input type="checkbox" class="c1" ${jdv.revision ? 'checked' : ''}> Revisión de resultados del día</label>
+        <label class="jdv-check"><input type="checkbox" class="c2" ${jdv.analisis ? 'checked' : ''}> Análisis de desvíos relevantes</label>
+        <label class="jdv-check"><input type="checkbox" class="c3" ${jdv.alineacion ? 'checked' : ''}> Alineación de prioridades y KPI a planificar para la jornada siguiente</label>
+        <h5 style="margin-top:16px; margin-bottom:8px; font-size:13px; color:#1e293b;">Plan de acción (opcional)</h5>
+        <textarea class="notas" style="min-height:90px;" maxlength="3000" placeholder="Ej:&#10;K+T: García Mayra -> reforzar Foco I / revisar ejecución.&#10;AS: Miño Renzo -> revisar cumplimiento Foco II.">${esc(jdv.notas)}</textarea>
       </div>`;
-
     container.innerHTML = html;
 
-    const card = container.querySelector(`.card[data-spv="GENERAL"]`);
-    if (card) {
-      const guardar = async () => {
-        const revision = card.querySelector('.c1').checked;
-        const analisis = card.querySelector('.c2').checked;
-        const alineacion = card.querySelector('.c3').checked;
-        const notas = card.querySelector('.notas').value;
-        try {
-          let retries = 0;
-          let success = false;
-          let result = null;
-          const payload = { req: 'vespertina_jdv_update', token: await EmcalaAuth.getAccessToken(), fecha, spv: 'GENERAL', jdv: session.nombre, revision, analisis, alineacion, notas };
-          
-          while (retries < 3 && !success) {
-            const resp = await fetch(SCRIPT_URL, {
-              method: 'POST',
-              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-              body: JSON.stringify(payload)
-            });
-            result = await resp.json();
-            
-            if (result.status === 'error' && result.retryable) {
-              retries++;
-              console.log(`Servidor ocupado (JDV). Reintento ${retries}/3...`);
-              await new Promise(r => setTimeout(r, 1500 * retries + Math.random() * 1000));
-            } else {
-              success = true;
-            }
-          }
-          marcarGuardado(result && result.status === 'success');
-        } catch (e) {
-          console.error('Error guardando JDV:', e);
-          marcarGuardado(false);
-        }
-      };
-      card.querySelectorAll('input[type="checkbox"]').forEach(el => el.addEventListener('change', () => { marcarPendiente(); guardar(); }));
-      let t, yaMarcadoNotas = false;
-      card.querySelector('.notas').addEventListener('input', () => {
-        if (!yaMarcadoNotas) { marcarPendiente(); yaMarcadoNotas = true; }
-        clearTimeout(t);
-        t = setTimeout(() => { yaMarcadoNotas = false; guardar(); }, 800);
-      });
-    }
+    const card = document.getElementById('jdv-card');
+    const guardar = async () => {
+      let ok = false;
+      try {
+        const id = await miId();
+        if (!id) throw new Error('Sesión vencida: volvé a entrar al Portal.');
+        const { error } = await sb.from('vespertina_jdv').upsert({ fecha: info.fecha,
+          revision: card.querySelector('.c1').checked, analisis: card.querySelector('.c2').checked,
+          alineacion: card.querySelector('.c3').checked, notas: card.querySelector('.notas').value,
+          jdv: session.nombre, actualizado_por: id, actualizado_en: new Date().toISOString() }, { onConflict: 'fecha' });
+        if (error) throw new Error(error.message);
+        ok = true;
+      } catch (e) { console.error('Error guardando JDV:', e); alert('No se pudo guardar: ' + e.message); }
+      marcarGuardado(ok);
+    };
+    card.querySelectorAll('input[type="checkbox"]').forEach(el => el.addEventListener('change', () => { marcarPendiente(); guardar(); }));
+    let t, yaMarcado = false;
+    card.querySelector('.notas').addEventListener('input', () => {
+      if (!yaMarcado) { marcarPendiente(); yaMarcado = true; }
+      clearTimeout(t);
+      t = setTimeout(() => { yaMarcado = false; guardar(); }, 800);
+    });
   }
 
   dateInput.addEventListener('change', cargar);
