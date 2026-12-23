@@ -1275,12 +1275,16 @@ const DataService = {
         const crudo = [c.Nombre, c.Codigo, c.Direccion, c.Localidad, c.Promotor, c.Supervisor].filter(Boolean).join(' ');
         const previo = this._textosBusqueda.get(c);
         if (previo && previo.crudo === crudo) return previo.texto;
-        let texto = this.normalizarBusqueda(crudo);
+        const texto = this.conEquivalencias(this.normalizarBusqueda(crudo));
+        this._textosBusqueda.set(c, { crudo, texto });
+        return texto;
+    },
+
+    conEquivalencias(texto) {
         const palabras = new Set(texto.split(' '));
         this.EQUIVALENCIAS.forEach(formas => {
             if (formas.some(f => palabras.has(f))) texto += ' ' + formas.join(' ');
         });
-        this._textosBusqueda.set(c, { crudo, texto });
         return texto;
     },
 
@@ -1306,6 +1310,140 @@ const DataService = {
             const texto = this.textoBusqueda(c);
             return terms.every(term => this.contieneTermino(texto, term));
         });
+    },
+
+    // ── Ubicar una dirección cualquiera (sea o no de un cliente) ──
+    TIPOS_CALLE: ['av', 'avda', 'avenida', 'calle'],
+    GEOREF_URL: 'https://apis.datos.gob.ar/georef/api/direcciones',
+
+    // "avellaneda 2284 tigre" -> { calle, altura, resto }. También esquinas ("x y z"). null si no parece dirección.
+    interpretarDireccion(query) {
+        const q = this.normalizarBusqueda(query).replace(/\?/g, '');
+        const m = q.match(/^(.*[a-z]{3}.*?)\s+(\d{1,5})(?:\s+([a-z].*))?$/);
+        if (m) return { calle: m[1], altura: parseInt(m[2], 10), resto: m[3] || '' };
+        if (/[a-z]{3}.* (y|esq|esquina) .*[a-z0-9]{2}/.test(q)) {
+            return { calle: q.replace(/ (esq|esquina) /, ' y '), altura: null, resto: '' };
+        }
+        return null;
+    },
+
+    distanciaMetros(lat1, lng1, lat2, lng2) {
+        const dy = (lat1 - lat2) * 111320;
+        const dx = (lng1 - lng2) * 111320 * Math.cos(lat1 * Math.PI / 180);
+        return Math.sqrt(dx * dx + dy * dy);
+    },
+
+    // Clientes con coordenadas más cercanos a un punto. Sin BDR ni MAYO: no tienen zona propia.
+    clientesCercanos(lat, lng, n) {
+        return this.data.clientes
+            .filter(c => !isNaN(c.Latitud) && !isNaN(c.Longitud) && c.Promotor !== 'Sin Promotor'
+                && (this.getSupervisor(c.SupervisorID) || {}).EsSpv)
+            .map(c => ({ c, metros: this.distanciaMetros(lat, lng, c.Latitud, c.Longitud) }))
+            .sort((a, b) => a.metros - b.metros)
+            .slice(0, n);
+    },
+
+    // Busca la dirección en Georef (servicio oficial de datos.gob.ar) y deja solo lo que cae cerca de la cartera.
+    // Donde Georef no la tiene (o no responde), estima con el cliente de la misma calle y altura más parecida.
+    async ubicarDireccion(query) {
+        const d = this.interpretarDireccion(query);
+        if (!d) return [];
+        let lista = [];
+        try {
+            // Georef espera los nombres completos ("sgto" -> "sargento") y no reconoce "avenida"
+            const calle = d.calle.split(' ').filter(p => !this.TIPOS_CALLE.includes(p)).map(p => {
+                const f = this.EQUIVALENCIAS.find(e => e.includes(p) && !e.includes('yrigoyen'));
+                return f ? f[f.length - 1] : p;
+            }).join(' ');
+            const params = new URLSearchParams({
+                direccion: calle + (d.altura !== null ? ' ' + d.altura : ''), provincia: 'buenos aires', max: '500'
+            });
+            const corte = new AbortController();
+            const reloj = setTimeout(() => corte.abort(), 8000);
+            const res = await fetch(this.GEOREF_URL + '?' + params, { signal: corte.signal });
+            clearTimeout(reloj);
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const json = await res.json();
+            (json.direcciones || []).forEach(x => {
+                const u = x.ubicacion || {};
+                if (typeof u.lat !== 'number' || typeof u.lon !== 'number') return;
+                const cerca = this.clientesCercanos(u.lat, u.lon, 1)[0];
+                if (!cerca || cerca.metros > 3000) return;
+                // La misma calle suele venir partida en tramos: un solo resultado por lugar
+                if (lista.some(y => this.distanciaMetros(y.lat, y.lng, u.lat, u.lon) < 150)) return;
+                lista.push({
+                    titulo: String(x.nomenclatura || '').split(',')[0],
+                    partido: (x.departamento || {}).nombre || '',
+                    localidad: cerca.c.Localidad || '',
+                    lat: u.lat, lng: u.lon, aproximada: false, metros: cerca.metros
+                });
+            });
+        } catch (e) {
+            console.warn('[Zonas Surcala] Georef no respondió; se estima con los clientes:', e);
+        }
+        this.estimarDireccionPorClientes(d).forEach(e => {
+            if (!lista.some(y => this.distanciaMetros(y.lat, y.lng, e.lat, e.lng) < 1000)) lista.push(e);
+        });
+
+        // Si escribió la localidad o el partido, eso manda
+        if (d.resto) {
+            const terminos = d.resto.split(' ');
+            const conLugar = lista.filter(r => {
+                const t = this.normalizarBusqueda(r.localidad + ' ' + r.partido);
+                return terminos.every(x => t.includes(x));
+            });
+            if (conLugar.length) lista = conLugar;
+        }
+        return lista.sort((a, b) => a.metros - b.metros).slice(0, 10);
+    },
+
+    estimarDireccionPorClientes(d) {
+        if (d.altura === null) return [];
+        const palabras = d.calle.split(' ').filter(p => !this.TIPOS_CALLE.includes(p));
+        if (!palabras.length) return [];
+        const porLocalidad = {};
+        this.data.clientes.forEach(c => {
+            if (isNaN(c.Latitud) || isNaN(c.Longitud)) return;
+            const m = this.normalizarBusqueda(c.Direccion).match(/^(.*?[a-z?].*?) (\d{1,5})\b/);
+            if (!m) return;
+            const dif = Math.abs(parseInt(m[2], 10) - d.altura);
+            if (dif > 300) return;
+            const calle = this.conEquivalencias(m[1]);
+            if (!palabras.every(p => this.contieneTermino(calle, p))) return;
+            const previo = porLocalidad[c.Localidad];
+            if (!previo || dif < previo.dif) porLocalidad[c.Localidad] = { c, dif };
+        });
+        return Object.values(porLocalidad).map(({ c, dif }) => ({
+            titulo: (d.calle + ' ' + d.altura).toUpperCase(),
+            partido: '', localidad: c.Localidad || '',
+            lat: c.Latitud, lng: c.Longitud, aproximada: dif > 0, referencia: c.Direccion, metros: dif
+        }));
+    },
+
+    // De qué promotor sería un punto: pesan más los clientes más cercanos (5). Las zonas de Axum van como dato aparte.
+    promotorDelPunto(lat, lng) {
+        const cercanos = this.clientesCercanos(lat, lng, 5).filter(x => x.metros <= 1500);
+        const pesos = {};
+        let total = 0;
+        cercanos.forEach(({ c, metros }) => {
+            const w = 1 / (metros + 20);
+            total += w;
+            const p = pesos[c.Promotor] = pesos[c.Promotor] || { promotor: c.Promotor, supervisor: c.Supervisor, peso: 0, dias: {} };
+            p.peso += w;
+            if (c.Frecuencia) p.dias[c.FrecuenciaGrupo] = (p.dias[c.FrecuenciaGrupo] || 0) + w;
+        });
+        const candidatos = Object.values(pesos).sort((a, b) => b.peso - a.peso).map(p => ({
+            promotor: p.promotor, supervisor: p.supervisor, parte: p.peso / total,
+            dias: (Object.entries(p.dias).sort((a, b) => b[1] - a[1])[0] || [''])[0]
+        }));
+        const punto = turf.point([lng, lat]);
+        const zonas = [];
+        (this.promoterZones || []).forEach(z => {
+            if (!turf.booleanPointInPolygon(punto, { type: 'Feature', geometry: z.geometry, properties: {} })) return;
+            const t = z.promotor + ' (' + z.grupo + ')';
+            if (!zonas.includes(t)) zonas.push(t);
+        });
+        return { candidatos, cercanos, zonas };
     },
 
     // Custom Zones Management

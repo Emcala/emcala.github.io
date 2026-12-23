@@ -384,7 +384,13 @@ const MapManager = {
         const resultsDiv = document.getElementById('map-search-results');
         const widget = document.getElementById('map-search-widget');
 
+        let turno = 0;      // descarta respuestas de búsquedas viejas
+        let espera = null;
+
         clearBtn.onclick = () => {
+            turno++;
+            clearTimeout(espera);
+            this.quitarPinDireccion();
             input.value = '';
             resultsDiv.innerHTML = '';
             widget.classList.add('hidden');
@@ -392,26 +398,39 @@ const MapManager = {
             if (btn) btn.classList.remove('active');
         };
 
-        input.oninput = () => {
-            const query = input.value.trim();
-            if (query.length < 2) {
-                resultsDiv.innerHTML = '';
-                return;
+        const cerrar = () => {
+            widget.classList.add('hidden');
+            const btn = document.querySelector('.map-control-btn[title="Buscar cliente"]');
+            if (btn) btn.classList.remove('active');
+        };
+
+        // direcciones: null = no aplica, 'buscando', o la lista de lugares encontrados
+        const pintar = (clientes, direcciones) => {
+            let html = '';
+            if (direcciones !== null) {
+                html += '<div class="map-search-section">Dirección en el mapa</div>';
+                if (direcciones === 'buscando') {
+                    html += '<div class="map-search-result-item"><div class="item-sub">Buscando dirección...</div></div>';
+                } else if (direcciones.length === 0) {
+                    html += '<div class="map-search-result-item"><div class="item-sub">No se encontró esa calle y altura en la zona</div></div>';
+                } else {
+                    html += direcciones.map((d, i) => `
+                        <div class="map-search-result-item" data-dir="${i}">
+                            <div class="item-title"><i class="fas fa-map-pin"></i> ${esc(d.titulo)}</div>
+                            <div class="item-sub">${esc([d.localidad, d.partido].filter((x, j, l) => x && l.findIndex(y => y.toUpperCase() === x.toUpperCase()) === j).join(' - '))}${d.aproximada ? ' (aproximada)' : ''}</div>
+                        </div>`).join('');
+                }
+                if (clientes.length) html += '<div class="map-search-section">Clientes</div>';
+            } else if (clientes.length === 0) {
+                html += '<div class="map-search-result-item"><div class="item-sub">No se encontraron clientes. Para ubicar una dirección, escribí calle y altura.</div></div>';
             }
-
-            const results = DataService.searchClients(query).slice(0, 15);
-
-            if (results.length === 0) {
-                resultsDiv.innerHTML = '<div class="map-search-result-item"><div class="item-sub">No se encontraron clientes</div></div>';
-                return;
-            }
-
-            resultsDiv.innerHTML = results.map(c => `
+            html += clientes.map(c => `
                 <div class="map-search-result-item" data-id="${esc(c.ID)}">
                     <div class="item-title">#${esc(c.Codigo || c.ID)} - ${esc(c.Nombre)}</div>
                     <div class="item-sub"><i class="fas fa-map-marker-alt"></i> ${esc(c.Direccion || 'Sin dirección')}</div>
                 </div>
             `).join('');
+            resultsDiv.innerHTML = html;
 
             resultsDiv.querySelectorAll('.map-search-result-item[data-id]').forEach(item => {
                 item.onclick = () => {
@@ -421,13 +440,77 @@ const MapManager = {
                         resultsDiv.innerHTML = '';
                         this.flyToClient(c);
                     }
-
-                    widget.classList.add('hidden');
-                    const btn = document.querySelector('.map-control-btn[title="Buscar cliente"]');
-                    if (btn) btn.classList.remove('active');
+                    cerrar();
+                };
+            });
+            resultsDiv.querySelectorAll('.map-search-result-item[data-dir]').forEach(item => {
+                item.onclick = () => {
+                    this.mostrarDireccion(direcciones[+item.dataset.dir]);
+                    cerrar();
                 };
             });
         };
+
+        input.oninput = () => {
+            const query = input.value.trim();
+            const miTurno = ++turno;
+            clearTimeout(espera);
+            if (query.length < 2) {
+                resultsDiv.innerHTML = '';
+                return;
+            }
+
+            const clientes = DataService.searchClients(query).slice(0, 15);
+            if (!DataService.interpretarDireccion(query)) {
+                pintar(clientes, null);
+                return;
+            }
+            pintar(clientes, 'buscando');
+            // Espera a que termine de escribir para no consultar por cada letra
+            espera = setTimeout(async () => {
+                const direcciones = await DataService.ubicarDireccion(query);
+                if (miTurno === turno) pintar(clientes, direcciones);
+            }, 600);
+        };
+    },
+
+    quitarPinDireccion() {
+        if (this._pinDireccion) { this._pinDireccion.remove(); this._pinDireccion = null; }
+        if (this._popupDireccion) { const p = this._popupDireccion; this._popupDireccion = null; p.remove(); }
+    },
+
+    // Pin en la dirección buscada, con el promotor que atiende alrededor
+    mostrarDireccion(d) {
+        if (!this.map) return;
+        this.quitarPinDireccion();
+        const r = DataService.promotorDelPunto(d.lat, d.lng);
+        const fila = (icono, texto) => `<div class="popup-row"><i class="fas ${icono}"></i> ${texto}</div>`;
+        const mts = m => m < 1000 ? Math.round(m) + ' m' : (m / 1000).toFixed(1).replace('.', ',') + ' km';
+
+        let html = `<div class="popup-content"><h3>${esc(d.titulo)}</h3>`;
+        if (d.localidad) html += fila('fa-map-marker-alt', esc(d.localidad));
+        if (d.aproximada) html += fila('fa-info-circle', 'Ubicación aproximada, tomada de ' + esc(d.referencia));
+        const p = r.candidatos[0];
+        if (p) {
+            html += fila('fa-user', `<strong>Sería de: ${esc(p.promotor)}</strong>`);
+            html += fila('fa-user-tie', esc(p.supervisor));
+            if (p.dias) html += fila('fa-calendar', 'Visita por esta zona: ' + esc(p.dias));
+            const otros = r.candidatos.slice(1);
+            if (otros.length) html += fila('fa-users', (p.parte < 0.8 ? '<strong>Zona compartida, revisar.</strong> ' : '') + 'También cerca: ' + esc(otros.map(o => o.promotor).join(', ')));
+            html += '<div class="popup-row" style="margin-top:6px"><strong>Clientes más cercanos</strong></div>';
+            html += r.cercanos.slice(0, 3).map(x => fila('fa-store', `${esc(x.c.Nombre)} (${mts(x.metros)}) - ${esc(x.c.Promotor)}`)).join('');
+        } else {
+            html += fila('fa-user', 'No hay clientes a menos de 1,5 km para saber el promotor');
+        }
+        html += fila('fa-draw-polygon', 'Zona Axum: ' + (r.zonas.length ? esc(r.zonas.join(', ')) : 'ninguna'));
+        html += '</div>';
+
+        // El pin queda debajo del centro para que la ficha entre completa arriba
+        this.map.flyTo({ center: [d.lng, d.lat], zoom: 16, duration: 800, offset: [0, Math.round(this.map.getContainer().clientHeight * 0.25)] });
+        this._pinDireccion = new maplibregl.Marker({ color: '#ef4444' }).setLngLat([d.lng, d.lat]).addTo(this.map);
+        this._popupDireccion = new maplibregl.Popup({ offset: 38, anchor: 'bottom', maxWidth: '300px', className: 'client-popup', closeOnClick: false })
+            .setLngLat([d.lng, d.lat]).setHTML(html).addTo(this.map);
+        this._popupDireccion.on('close', () => { if (this._popupDireccion) this.quitarPinDireccion(); });
     },
 
     onDrawUpdate(e) {
