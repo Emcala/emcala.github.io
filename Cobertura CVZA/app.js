@@ -371,6 +371,16 @@ function render() {
       tr.style.display = 'none';
       const etiqueta = m.codigo ? m.promotor : `${m.promotor} <small>(sin código)</small>`;
       tr.innerHTML = celdas(etiqueta, r, dias, true);
+      if (m.codigo) {
+        tr.title = 'Ver clientes sin compra';
+        tr.style.cursor = 'pointer';
+        tr.onclick = () => SinCompra.abrir({
+          codigo: m.codigo,
+          nombre: m.promotor,
+          un: currentTabType === 'nabs' ? 'n' : 'c',
+          cncTabla: currentTabType === 'total' || currentTabType === 'nabs' ? r.cnc : null
+        });
+      }
       frag.appendChild(tr);
       return tr;
     });
