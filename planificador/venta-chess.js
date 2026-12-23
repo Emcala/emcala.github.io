@@ -68,10 +68,11 @@ const VentaChess = (() => {
       if (errorCV) { alert('❌ No se importaron las ventas.\n\n' + errorCV); return; }
 
       btn.innerHTML = '⏳ Trayendo la venta...';
-      const csv = aCsv(await pedir('venta', 180000));
+      const venta = await pedir('venta', 180000);
+      const csv = aCsv(venta);
       btn.innerHTML = '⏳ Procesando ventas...';
       await new Promise(r => setTimeout(r, 50));
-      await parseCSVAndApply(csv, { soloComparar: prueba });
+      await parseCSVAndApply(csv, { soloComparar: prueba, ajustes: venta.ajustes || [] });
     } catch (err) {
       console.error('Traer de Chess:', err);
       alert('❌ No se cargó la venta.\n\n' + err.message);
@@ -89,5 +90,16 @@ const VentaChess = (() => {
     btn.addEventListener('click', () => cargar(btn));
   }
 
-  return { aCsv, cargar };
+  // Ajustes manuales de la hoja Ajustes, para la carga del CSV a mano
+  async function ajustes() {
+    if (!URL_PLANILLA) return [];
+    try {
+      return (await pedir('ajustes', 60000)).ajustes || [];
+    } catch (e) {
+      if (/Pedido desconocido/.test(e.message)) return [];   // la planilla todavía no tiene la hoja Ajustes
+      throw e;
+    }
+  }
+
+  return { aCsv, cargar, ajustes };
 })();
