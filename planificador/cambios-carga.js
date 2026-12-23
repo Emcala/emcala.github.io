@@ -114,28 +114,13 @@ const CambiosCarga = (() => {
     return h;
   }
 
-  // Ajustes manuales que se sumaron en esta carga (hoja Ajustes de Venta Chess)
-  function htmlAjustes(o) {
-    const lista = o.ajustes || [], malos = o.ajustesIgnorados || [];
-    if (!lista.length && !malos.length) return '';
-    const fila = a => `<tr style="border-bottom:1px solid #e2e8f0"><td style="padding:6px 8px">${fechaCorta(a.dia)}</td><td style="padding:6px 8px;font-weight:700">${esc(a.promotor || a.cod)}</td>` +
-      `<td style="padding:6px 8px;text-align:right">${a.cza ? conSigno(a.cza, f2) : ''}</td><td style="padding:6px 8px;text-align:right">${a.nabs ? conSigno(a.nabs, f2) : ''}</td><td style="padding:6px 8px">${esc(a.motivo || '')}</td></tr>`;
-    const th = t => `<th style="padding:6px 8px;text-align:left;background:#7c3aed;color:#fff">${t}</th>`;
-    let h = '';
-    if (lista.length) h += `<p style="margin:16px 0 8px"><b>Ajustes manuales sumados (${lista.length}):</b> ya están incluidos en los números de arriba.</p>` +
-      `<table style="width:100%;border-collapse:collapse;font-size:13px"><tr>${th('Día')}${th('Promotor')}${th('Cerveza')}${th('NABS')}${th('Motivo')}</tr>${lista.map(fila).join('')}</table>`;
-    if (malos.length) h += `<p style="margin:12px 0 0;color:#b91c1c"><b>${malos.length} ajuste(s) no se sumaron</b> porque el código de promotor no está en Mesas: ${malos.map(a => esc(a.cod)).join(', ')}. Revisalos en la hoja Ajustes.</p>`;
-    return h;
-  }
-
   function mostrar(previa, payload, opciones) {
     const titulo = opciones && opciones.prueba ? 'PRUEBA: qué cambiaría (no se guardó nada)' : 'Qué cambió con esta carga';
     try {
       const viejo = document.getElementById('cambios-carga');
       if (viejo) viejo.remove();
-      const cuerpo = (previa ? html(comparar(previa, payload))
-        : `<p style="margin:0">${opciones && opciones.prueba ? 'No se guardó nada. No' : 'Las ventas se guardaron, pero no'} se pudo leer la venta anterior para comparar.</p>`) +
-        htmlAjustes(opciones || {});
+      const cuerpo = previa ? html(comparar(previa, payload))
+        : `<p style="margin:0">${opciones && opciones.prueba ? 'No se guardó nada. No' : 'Las ventas se guardaron, pero no'} se pudo leer la venta anterior para comparar.</p>`;
       const fondo = document.createElement('div');
       fondo.id = 'cambios-carga';
       fondo.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(15,23,42,.6);display:flex;align-items:center;justify-content:center;padding:16px';

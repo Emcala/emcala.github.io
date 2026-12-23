@@ -38,7 +38,6 @@
 
     // Procesar texto CSV para MÚLTIPLES fechas a la vez
     // opciones.soloComparar: muestra qué cambiaría y no guarda nada
-    // opciones.ajustes: ajustes manuales de la hoja Ajustes de Venta Chess [{dia, cod, cza, nabs, motivo}]
     function parseCSVAndApply(csvText, opciones) {
       const dateInput = document.getElementById('date-input').value;
       const lines = csvText.split('\n');
@@ -473,36 +472,9 @@
         alert('ATENCION: El archivo CSV fue ignorado porque no se encontraron promotores coincidentes.');
         return;
       }
-
-      // AJUSTES MANUALES: se suman al total de cerveza (f1-v) y de NABS (f2-v) del promotor. No tocan CCC, CV ni segmentos.
-      // Solo cuentan para los días que trae esta carga: como la venta se recalcula entera desde Chess, nunca se suman dos veces.
-      const ajustesAplicados = [];
-      const ajustesIgnorados = [];
-      const diasCarga = new Set(payload.map(r => r.date));
-      const codigoDe = prom => String((window.CODE_MAP && window.CODE_MAP[prom]) || '');
-      const porClave = {};
-      payload.forEach(r => { porClave[r.date + '|' + codigoDe(r.promotor)] = r; });
-      const sumar = (v, x) => { const n = (parseFloat(v) || 0) + x; return Math.abs(n) > 0.0001 ? parseFloat(n.toFixed(2)) : ''; };
-      for (const a of ((opciones && opciones.ajustes) || [])) {
-        if (!diasCarga.has(a.dia)) continue;
-        let r = porClave[a.dia + '|' + a.cod];
-        if (!r) {   // el promotor no tuvo venta en Chess ese día: se crea su fila solo con el ajuste
-          const prom = window.NAME_MAP && window.NAME_MAP[a.cod];
-          if (!prom || !promoterToSpv[prom]) { ajustesIgnorados.push(a); continue; }
-          r = { date: a.dia, spv: promoterToSpv[prom], promotor: prom, cMonth: window.getCommercialMonthAndStart(a.dia).month };
-          Object.keys(payload[0]).forEach(k => { if (!(k in r)) r[k] = ''; });
-          payload.push(r);
-          porClave[a.dia + '|' + a.cod] = r;
-        }
-        r['f1-v'] = sumar(r['f1-v'], a.cza);
-        r['f2-v'] = sumar(r['f2-v'], a.nabs);
-        ajustesAplicados.push(Object.assign({ promotor: r.promotor }, a));
-      }
-      if (ajustesIgnorados.length) console.warn('Ajustes con un código que no está en Mesas:', ajustesIgnorados);
-      const infoAjustes = { ajustes: ajustesAplicados, ajustesIgnorados };
-
+      
       if (opciones && opciones.soloComparar) {
-        return CambiosCarga.leerVentaPrevia(payload).then(previa => CambiosCarga.mostrar(previa, payload, Object.assign({ prueba: true }, infoAjustes)));
+        return CambiosCarga.leerVentaPrevia(payload).then(previa => CambiosCarga.mostrar(previa, payload, { prueba: true }));
       }
 
       // Actualizar la fecha del planificador a la más reciente del CSV
@@ -559,7 +531,7 @@
             console.log('Ventas subidas exitosamente');
             // Sincronizar para traer los datos frescos de la nube
             await performSync();
-            CambiosCarga.mostrar(previa, payload, infoAjustes);
+            CambiosCarga.mostrar(previa, payload);
           } else {
             liberarSubida();
             alert('Error al subir ventas a la nube: ' + result.message);

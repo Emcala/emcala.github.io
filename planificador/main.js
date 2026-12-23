@@ -531,24 +531,10 @@
                 return;
               }
               
-              // Ajustes manuales de la hoja Ajustes de Venta Chess: se suman igual que con "Traer de Chess"
-              btnImportAuto.innerHTML = '⏳ Leyendo ajustes manuales...';
-              let ajustes = [];
-              try {
-                ajustes = await VentaChess.ajustes();
-              } catch (errAj) {
-                console.error('Ajustes:', errAj);
-                if (!confirm('No se pudieron leer los ajustes manuales de la planilla Venta Chess.\n(' + errAj.message + ')\n\n¿Cargar la venta SIN ajustes?')) {
-                  btnImportAuto.innerHTML = origText;
-                  btnImportAuto.disabled = false;
-                  return;
-                }
-              }
-
               btnImportAuto.innerHTML = '⏳ Procesando CSV de Ventas...';
               setTimeout(async () => {
                 try {
-                  await parseCSVAndApply(evt.target.result, { ajustes });
+                  await parseCSVAndApply(evt.target.result);
                 } catch (error) {
                   console.error("Error procesando Ventas CSV:", error);
                   alert("Hubo un error procesando el archivo CSV de Ventas: " + error.message);
