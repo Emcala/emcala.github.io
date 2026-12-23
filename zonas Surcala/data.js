@@ -1253,22 +1253,58 @@ const DataService = {
         };
     },
 
+    // Formas equivalentes en direcciones: si el cliente tiene una, se lo encuentra por cualquiera
+    EQUIVALENCIAS: [
+        ['av', 'avda', 'avenida'], ['gral', 'general'], ['sgto', 'sargento'], ['cnel', 'coronel'],
+        ['tte', 'teniente'], ['cap', 'capitan'], ['alte', 'almirante'], ['brig', 'brigadier'],
+        ['pte', 'pdte', 'presidente'], ['int', 'intendente'], ['dr', 'doctor'], ['ing', 'ingeniero'],
+        ['prof', 'profesor'], ['sta', 'santa'], ['sto', 'santo'], ['pto', 'puerto'],
+        ['pje', 'pasaje'], ['esq', 'esquina'], ['yrigoyen', 'irigoyen']
+    ],
+
+    // Minúsculas, sin tildes ni puntuación. Deja el "?" (letra perdida en Axum: "PER?N")
+    normalizarBusqueda(texto) {
+        return String(texto || '').toLowerCase().replace(/\bn[°º]/g, ' ')
+            .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+            .replace(/[^a-z0-9?]+/g, ' ').trim();
+    },
+
+    _textosBusqueda: new WeakMap(),
+
+    textoBusqueda(c) {
+        const crudo = [c.Nombre, c.Codigo, c.Direccion, c.Localidad, c.Promotor, c.Supervisor].filter(Boolean).join(' ');
+        const previo = this._textosBusqueda.get(c);
+        if (previo && previo.crudo === crudo) return previo.texto;
+        let texto = this.normalizarBusqueda(crudo);
+        const palabras = new Set(texto.split(' '));
+        this.EQUIVALENCIAS.forEach(formas => {
+            if (formas.some(f => palabras.has(f))) texto += ' ' + formas.join(' ');
+        });
+        this._textosBusqueda.set(c, { crudo, texto });
+        return texto;
+    },
+
+    // El "?" del texto vale por una vocal o una ñ, que son las letras que Axum pierde
+    contieneTermino(texto, termino) {
+        if (texto.includes(termino)) return true;
+        if (termino.length < 3 || !texto.includes('?')) return false;
+        for (let i = 0; i + termino.length <= texto.length; i++) {
+            let j = 0;
+            while (j < termino.length && (texto[i + j] === termino[j]
+                || (texto[i + j] === '?' && 'aeioun'.includes(termino[j])))) j++;
+            if (j === termino.length) return true;
+        }
+        return false;
+    },
+
     searchClients(query) {
-        const q = query.toLowerCase().trim();
+        const q = this.normalizarBusqueda(query);
         if (!q) return this.data.clientes;
 
-        const terms = q.split(/\s+/);
+        const terms = q.split(' ');
         return this.data.clientes.filter(c => {
-            const searchString = [
-                c.Nombre,
-                c.Codigo,
-                c.Direccion,
-                c.Localidad,
-                c.Promotor,
-                c.Supervisor
-            ].filter(Boolean).join(' ').toLowerCase();
-
-            return terms.every(term => searchString.includes(term));
+            const texto = this.textoBusqueda(c);
+            return terms.every(term => this.contieneTermino(texto, term));
         });
     },
 
