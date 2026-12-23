@@ -172,6 +172,7 @@ async function cargar({ conMesas }) {
   setCargando(true);
   histData = null;
   ventasData = null;
+  idsSegMarca = null;
 
   const tareas = [
     conMesas ? loadMesas() : Promise.resolve(),
@@ -324,11 +325,42 @@ function mostrarInfo(dias, cMonth) {
   el.innerHTML = html;
 }
 
-// Unidad de la ventana de clientes sin compra, y el CNC de la tabla para compararlo (no aplica en segmentos y marcas)
+// Clientes que compraron cada segmento y marca en el mes, con cualquier ruta. Se pide al Planificador
+// recién al abrir la ventana con un segmento o marca elegido, y se guarda hasta la próxima carga.
+let idsSegMarca = null; // { mes, promesa }
+function compradoresSegMarca(key) {
+  const mes = getSelectedMonth();
+  if (!idsSegMarca || idsSegMarca.mes !== mes) {
+    const promesa = (async () => {
+      const url = await EmcalaAuth.conToken(`${PLANIFICADOR_URL}?req=cobertura_ids&cMonth=${mes}&_t=${Date.now()}`);
+      const j = await fetchJsonRetry(url);
+      if (EmcalaAuth.sesionRechazada(j, 'Acceso no autorizado')) throw new Error('sesión rechazada');
+      if (j.status === 'error') throw new Error(j.message || 'error del Planificador');
+      if (!j.compradores) throw new Error('falta publicar la consulta cobertura_ids en el Apps Script del Planificador');
+      return j;
+    })();
+    const pedido = { mes, promesa };
+    idsSegMarca = pedido;
+    promesa.catch(() => { if (idsSegMarca === pedido) idsSegMarca = null; }); // si falla, se vuelve a pedir
+  }
+  return idsSegMarca.promesa.then(j => {
+    if (!j.filas || !j.compradores[key]) throw new Error(`no hay detalle de clientes para ${nombreMes(mes)}`);
+    return new Set(j.compradores[key].map(cod));
+  });
+}
+
+// Datos de la ventana de clientes sin compra según el filtro elegido, y el CNC de la tabla para compararlo
 function ctxVentana(t) {
+  const un = currentTabType === 'nabs' ? 'n' : 'c';
+  const filtro = currentTabType === 'segmento' || currentTabType === 'marca';
+  const key = currentTabKey;
+  const link = filtro && document.querySelector(`[data-type="${currentTabType}"][data-key="${key}"]`);
   return {
-    un: currentTabType === 'nabs' ? 'n' : 'c',
-    cncTabla: currentTabType === 'total' || currentTabType === 'nabs' ? t.cnc : null
+    un,
+    producto: filtro ? link.textContent.trim() : (un === 'n' ? 'NABS' : 'Cerveza'),
+    // Sin detalle por cliente (mes viejo) devuelve null y la ventana usa la base anual; en segmentos y marcas no hay base
+    buscarCompradores: filtro ? () => compradoresSegMarca(key) : async () => compradoresDelMes(un),
+    cncTabla: t.cnc
   };
 }
 

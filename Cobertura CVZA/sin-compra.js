@@ -1,8 +1,8 @@
 // ==========================================
 // COBERTURA CVZA - Clientes sin compra (click en un promotor o en un supervisor)
 // Misma ventana que INCENTIVOS: filtros por columna, foto y Excel.
-// En la solapa NABS lista los no compradores de NABS; en el resto, los de cerveza.
-// Usa de app.js: getSelectedMonth, nombreMes, cod, fmt, compradoresDelMes, showToast.
+// Lista los no compradores del filtro elegido: cerveza, NABS, un segmento o una marca.
+// Usa de app.js: getSelectedMonth, nombreMes, cod, fmt.
 // ==========================================
 const SinCompra = (() => {
   const norm = s => String(s ?? '').trim().toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ');
@@ -32,7 +32,7 @@ const SinCompra = (() => {
     [...filtros].every(([i, el]) => i === salvo || COLS[i].vals(c).some(v => el.has(v)));
   const textoFiltros = filtros => [...filtros].sort((a, b) => a[0] - b[0]).map(([i, el]) =>
     `${COLS[i].label}: ${el.size > 3 ? el.size + ' elegidos' : [...el].map(v => v || '(vacío)').join(', ')}`).join(' · ');
-  const titulo = l => `No compradores de ${l.unidad}: ${fmt(l.sin.length)} de ${fmt(l.total)}` +
+  const titulo = l => `No compradores de ${l.producto}: ${fmt(l.sin.length)} de ${fmt(l.total)}` +
     (l.ver.length < l.sin.length ? ` · filtrados: ${fmt(l.ver.length)}` : '');
 
   function opciones(l, filtros, col) {
@@ -44,13 +44,13 @@ const SinCompra = (() => {
 
   // Cartera de las rutas (misma regla que la columna Cartera) y quiénes no compraron en el mes.
   // Compradores: los del Planificador, con cualquier vendedor; si el mes ya no tiene ese detalle, la base anual.
-  async function cargarLista(rutas, grupo, un, mes, compradores) {
-    const porRuta = await Promise.all(rutas.map(async r => {
+  async function cargarLista(rutas, grupo, un, producto, mes, buscarCompradores) {
+    const [compradores, ...porRuta] = await Promise.all([buscarCompradores(), ...rutas.map(async r => {
       const res = await EmcalaAuth.sbRest('rpc/cobertura_clientes_ruta', { method: 'POST', body: { p_mes: mes, p_ruta: r.codigo, p_un: un === 'n' ? 'N' : 'C' } });
       const lista = await res.json();
       if (!Array.isArray(lista)) throw new Error('respuesta inválida de Supabase');
       return lista.map(c => ({ ...c, promotor: r.promotor }));
-    }));
+    })]);
     const clientes = porRuta.flat();
     if (!compradores && clientes.some(c => c.compro === null)) {
       throw new Error(`no hay detalle de compras por cliente para ${nombreMes(mes)}`);
@@ -59,7 +59,7 @@ const SinCompra = (() => {
     const sin = clientes.filter(c => !compro(c)).sort((a, b) =>
       a.promotor.localeCompare(b.promotor, 'es', {sensitivity: 'base'}) || ordenDia(a.dias) - ordenDia(b.dias) ||
       String(a.razon || '').localeCompare(String(b.razon || ''), 'es', {sensitivity: 'base'}));
-    return { unidad: un === 'n' ? 'NABS' : 'CERVEZA', grupo: !!grupo, total: clientes.length, sin, ver: sin };
+    return { producto, grupo: !!grupo, total: clientes.length, sin, ver: sin };
   }
 
   // filtros: solo en la ventana, agrega el botón de filtro en cada encabezado (la foto va sin botones)
@@ -170,7 +170,7 @@ const SinCompra = (() => {
         const url = URL.createObjectURL(await foto);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `Sin compra ${l.unidad} - ${nombre}.png`;
+        a.download = `Sin compra ${l.producto} - ${nombre}.png`;
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 10000);
         return '⬇️ Se descargó la foto';
@@ -204,16 +204,16 @@ const SinCompra = (() => {
     ws['!cols'] = [{wch: 10}, {wch: 40}, {wch: 50}, {wch: 16}, {wch: 26}];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Sin compra');
-    XLSX.writeFile(wb, `Sin compra ${l.unidad} - ${nombre} ${mes}.xlsx`);
+    XLSX.writeFile(wb, `Sin compra ${l.producto} - ${nombre} ${mes}.xlsx`);
   }
 
   // rutas: [{codigo, promotor}]; grupo: ventana de un supervisor, suma la columna Promotor
-  // cncTabla: CNC que muestra la tabla para esa fila (null si la solapa es de segmento o marca)
-  async function abrir({ rutas, nombre, grupo, un, cncTabla }) {
+  // producto: nombre del filtro elegido; buscarCompradores: promesa de un Set de clientes (null = usar la base anual)
+  // cncTabla: CNC que muestra la tabla para esa fila
+  async function abrir({ rutas, nombre, grupo, un, producto, buscarCompradores, cncTabla }) {
     cerrar();
     const mes = getSelectedMonth();
-    const compradores = compradoresDelMes(un);
-    const sub = `Clientes sin compra de ${un === 'n' ? 'NABS' : 'cerveza'} · ${nombreMes(mes)}`;
+    const sub = `Clientes sin compra de ${producto} · ${nombreMes(mes)}`;
     const v = document.createElement('div');
     v.id = 'sinCompra';
     v.className = 'sc-fondo';
@@ -232,11 +232,11 @@ const SinCompra = (() => {
 
     const cuerpo = v.querySelector('.sc-cuerpo');
     try {
-      const l = await cargarLista(rutas, grupo, un, mes, compradores);
+      const l = await cargarLista(rutas, grupo, un, producto, mes, buscarCompradores);
       if (!l.total) { cuerpo.innerHTML = `<div class="sc-msg">No hay clientes en la cartera de ${esc(nombre)} (código ${esc(rutas.map(r => r.codigo).join(', ') || 'sin cargar')}).</div>`; return; }
       const filtros = new Map();
       let posFiltro = '';
-      const nota = cncTabla !== null && cncTabla !== l.sin.length
+      const nota = cncTabla !== l.sin.length
         ? `<div class="sc-nota">La tabla muestra ${fmt(cncTabla)} CNC: cuenta las compras cargadas en cada ruta. La lista mira cliente por cliente, con compras de cualquier ruta.</div>` : '';
       const pintar = () => {
         l.ver = l.sin.filter(c => pasa(c, filtros));
