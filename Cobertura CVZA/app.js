@@ -324,6 +324,14 @@ function mostrarInfo(dias, cMonth) {
   el.innerHTML = html;
 }
 
+// Unidad de la ventana de clientes sin compra, y el CNC de la tabla para compararlo (no aplica en segmentos y marcas)
+function ctxVentana(t) {
+  return {
+    un: currentTabType === 'nabs' ? 'n' : 'c',
+    cncTabla: currentTabType === 'total' || currentTabType === 'nabs' ? t.cnc : null
+  };
+}
+
 function render() {
   if (!mesasData) return;
 
@@ -362,7 +370,8 @@ function render() {
     const sRow = document.createElement('tr');
     sRow.className = 'sdv-row';
     sRow.style.cursor = 'pointer';
-    sRow.innerHTML = celdas(spv, cerrar(sup), dias, false);
+    sRow.title = 'Ver clientes sin compra de toda la mesa';
+    sRow.innerHTML = celdas(`<button type="button" class="flecha" aria-expanded="false" aria-label="Ver promotores" title="Ver promotores"><i class="fa-solid fa-chevron-right"></i></button>${spv}`, cerrar(sup), dias, false);
     frag.appendChild(sRow);
 
     const promRows = filas.map(({ m, r }) => {
@@ -375,16 +384,28 @@ function render() {
         tr.title = 'Ver clientes sin compra';
         tr.style.cursor = 'pointer';
         tr.onclick = () => SinCompra.abrir({
-          codigo: m.codigo,
+          rutas: [{ codigo: m.codigo, promotor: m.promotor }],
           nombre: m.promotor,
-          un: currentTabType === 'nabs' ? 'n' : 'c',
-          cncTabla: currentTabType === 'total' || currentTabType === 'nabs' ? r.cnc : null
+          ...ctxVentana(r)
         });
       }
       frag.appendChild(tr);
       return tr;
     });
-    sRow.onclick = () => promRows.forEach(tr => { tr.style.display = tr.style.display === 'none' ? '' : 'none'; });
+    // La flechita abre y cierra los promotores; el resto de la fila abre los clientes sin compra de la mesa
+    const flecha = sRow.querySelector('.flecha');
+    flecha.onclick = e => {
+      e.stopPropagation();
+      const abrir = flecha.getAttribute('aria-expanded') !== 'true';
+      flecha.setAttribute('aria-expanded', abrir);
+      promRows.forEach(tr => { tr.style.display = abrir ? '' : 'none'; });
+    };
+    sRow.onclick = () => SinCompra.abrir({
+      rutas: spvMap[spv].filter(m => m.codigo).map(m => ({ codigo: m.codigo, promotor: m.promotor })),
+      nombre: spv,
+      grupo: true,
+      ...ctxVentana(sup)
+    });
   }
 
   const jRow = document.createElement('tr');

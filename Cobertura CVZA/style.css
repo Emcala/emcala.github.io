@@ -341,3 +341,10 @@ td.achieved{background:#dcfce7 !important;color:#166534;font-weight:700;border-b
 .sc-nota{font-size:12px;font-weight:600;color:#64748b;margin:0 0 8px;}
 .sc-cuerpo td,.sc-foto td{color:var(--txt);text-align:left;}
 .sc-foto table{width:auto;}
+
+/* Flechita del supervisor: abre y cierra los promotores */
+.flecha{width:28px;height:24px;margin:-3px 4px -3px -6px;padding:0;border:none;border-radius:6px;background:transparent;color:#fff;font-size:12px;cursor:pointer;vertical-align:middle;}
+.flecha:hover{background:rgba(255,255,255,0.2);}
+.flecha i{transition:transform 0.15s;}
+.flecha[aria-expanded="true"] i{transform:rotate(90deg);}
+@media (max-width:640px){.flecha{width:34px;height:30px;margin-left:-4px;}}

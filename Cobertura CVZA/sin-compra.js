@@ -1,5 +1,5 @@
 // ==========================================
-// COBERTURA CVZA - Clientes sin compra (click en un promotor)
+// COBERTURA CVZA - Clientes sin compra (click en un promotor o en un supervisor)
 // Misma ventana que INCENTIVOS: filtros por columna, foto y Excel.
 // En la solapa NABS lista los no compradores de NABS; en el resto, los de cerveza.
 // Usa de app.js: getSelectedMonth, nombreMes, cod, fmt, compradoresDelMes, showToast.
@@ -21,9 +21,11 @@ const SinCompra = (() => {
     {label: 'Código', vals: c => [cod(c.cliente)]},
     {label: 'Razón social', vals: c => [String(c.razon || '').trim()]},
     {label: 'Dirección', vals: c => [direccion(c)]},
-    {label: 'Día de visita', vals: c => { const d = norm(c.dias).split(',').map(x => x.trim()).filter(Boolean); return d.length ? d : ['']; }}
+    {label: 'Día de visita', vals: c => { const d = norm(c.dias).split(',').map(x => x.trim()).filter(Boolean); return d.length ? d : ['']; }},
+    {label: 'Promotor', vals: c => [c.promotor]} // solo en la ventana del supervisor
   ];
   const COL_DIA = 3;
+  const colsDe = l => l.grupo ? COLS : COLS.slice(0, 4);
 
   // filtros: Map índice de columna -> Set de valores elegidos. salvo = columna que no se aplica
   const pasa = (c, filtros, salvo) =>
@@ -40,28 +42,34 @@ const SinCompra = (() => {
       (col === COL_DIA ? ordenDia(a) - ordenDia(b) : 0) || a.localeCompare(b, 'es', {numeric: true, sensitivity: 'base'}));
   }
 
-  // Cartera de la ruta (misma regla que la columna Cartera) y quiénes no compraron en el mes.
+  // Cartera de las rutas (misma regla que la columna Cartera) y quiénes no compraron en el mes.
   // Compradores: los del Planificador, con cualquier vendedor; si el mes ya no tiene ese detalle, la base anual.
-  async function cargarLista(codigo, un, mes, compradores) {
-    const res = await EmcalaAuth.sbRest('rpc/cobertura_clientes_ruta', { method: 'POST', body: { p_mes: mes, p_ruta: codigo, p_un: un === 'n' ? 'N' : 'C' } });
-    const clientes = await res.json();
-    if (!Array.isArray(clientes)) throw new Error('respuesta inválida de Supabase');
+  async function cargarLista(rutas, grupo, un, mes, compradores) {
+    const porRuta = await Promise.all(rutas.map(async r => {
+      const res = await EmcalaAuth.sbRest('rpc/cobertura_clientes_ruta', { method: 'POST', body: { p_mes: mes, p_ruta: r.codigo, p_un: un === 'n' ? 'N' : 'C' } });
+      const lista = await res.json();
+      if (!Array.isArray(lista)) throw new Error('respuesta inválida de Supabase');
+      return lista.map(c => ({ ...c, promotor: r.promotor }));
+    }));
+    const clientes = porRuta.flat();
     if (!compradores && clientes.some(c => c.compro === null)) {
       throw new Error(`no hay detalle de compras por cliente para ${nombreMes(mes)}`);
     }
     const compro = c => compradores ? compradores.has(cod(c.cliente)) : c.compro;
-    const sin = clientes.filter(c => !compro(c)).sort((a, b) => ordenDia(a.dias) - ordenDia(b.dias) ||
+    const sin = clientes.filter(c => !compro(c)).sort((a, b) =>
+      a.promotor.localeCompare(b.promotor, 'es', {sensitivity: 'base'}) || ordenDia(a.dias) - ordenDia(b.dias) ||
       String(a.razon || '').localeCompare(String(b.razon || ''), 'es', {sensitivity: 'base'}));
-    return { unidad: un === 'n' ? 'NABS' : 'CERVEZA', total: clientes.length, sin, ver: sin };
+    return { unidad: un === 'n' ? 'NABS' : 'CERVEZA', grupo: !!grupo, total: clientes.length, sin, ver: sin };
   }
 
   // filtros: solo en la ventana, agrega el botón de filtro en cada encabezado (la foto va sin botones)
-  function tabla(clientes, filtros) {
-    return '<table><thead><tr>' + COLS.map((c, i) => !filtros ? `<th>${c.label}</th>`
+  function tabla(l, clientes, filtros) {
+    const cols = colsDe(l);
+    return '<table><thead><tr>' + cols.map((c, i) => !filtros ? `<th>${c.label}</th>`
       : `<th class="sc-th${filtros.has(i) ? ' activo' : ''}"><button type="button" data-col="${i}" title="Filtrar por ${c.label.toLowerCase()}">${c.label}<i>▼</i></button></th>`).join('') +
-      '</tr></thead><tbody>' + (clientes.length ? '' : '<tr><td colspan="4">Ningún cliente con ese filtro.</td></tr>') +
+      '</tr></thead><tbody>' + (clientes.length ? '' : `<tr><td colspan="${cols.length}">Ningún cliente con ese filtro.</td></tr>`) +
       clientes.map(c => `<tr><td class="fijo">${esc(c.cliente)}</td><td>${esc(c.razon)}</td><td>${esc(direccion(c))}</td>` +
-        `<td class="fijo">${esc(String(c.dias || '').trim() || '—')}</td></tr>`).join('') + '</tbody></table>';
+        `<td class="fijo">${esc(String(c.dias || '').trim() || '—')}</td>${l.grupo ? `<td>${esc(c.promotor)}</td>` : ''}</tr>`).join('') + '</tbody></table>';
   }
 
   function cerrarFiltro() { const p = document.querySelector('.sc-pop'); if (p) p.remove(); }
@@ -136,18 +144,22 @@ const SinCompra = (() => {
 
   // Foto de la lista completa (con los filtros puestos), en columnas si es larga para que se lea en WhatsApp
   async function copiarFoto(l, filtros, nombre, sub) {
-    const lado = n => Math.max(740 * n, 200 + 25 * Math.ceil(l.ver.length / n));
-    const nCols = [1, 2, 3, 4].reduce((mejor, n) => lado(n) < lado(mejor) ? n : mejor, 1);
+    const ancho = l.grupo ? 920 : 740;
+    const lado = n => Math.max(ancho * n, 200 + 25 * Math.ceil(l.ver.length / n));
+    const nCols = [1, 2, 3, 4, 5, 6].reduce((mejor, n) => lado(n) < lado(mejor) ? n : mejor, 1);
     const porCol = Math.ceil(l.ver.length / nCols);
     let cols = '';
-    for (let i = 0; i < l.ver.length; i += porCol) cols += tabla(l.ver.slice(i, i + porCol));
+    for (let i = 0; i < l.ver.length; i += porCol) cols += tabla(l, l.ver.slice(i, i + porCol));
     const el = document.createElement('div');
     el.className = 'sc-foto';
     el.innerHTML = `<div class="sc-foto-cab">${esc(nombre)}<div>${esc(sub)}${filtros.size ? ' · ' + esc(textoFiltros(filtros)) : ''}</div></div>` +
       `<h3>${titulo(l)}</h3><div class="sc-cols">${cols || (l.sin.length ? 'Ningún cliente con ese filtro.' : 'Toda la cartera ya compró.')}</div>`;
     document.body.appendChild(el);
     // La imagen se pasa como promesa: así Safari (iPhone) también acepta copiarla
-    const foto = html2canvas(el, {backgroundColor: '#ffffff', scale: 2})
+    // Listas largas: se baja la escala para no pasar el tamaño máximo de imagen (en iPhone es mucho menor)
+    const maxPx = /iPhone|iPad|iPod/.test(navigator.userAgent) ? 16e6 : 60e6;
+    const scale = Math.min(2, Math.sqrt(maxPx / (el.offsetWidth * el.offsetHeight)));
+    const foto = html2canvas(el, {backgroundColor: '#ffffff', scale})
       .then(canvas => new Promise((res, rej) => canvas.toBlob(b => b ? res(b) : rej(new Error('no se generó la imagen')), 'image/png')));
     try {
       try {
@@ -183,20 +195,21 @@ const SinCompra = (() => {
     await cargarSheetJS();
     const filas = [[nombre], [sub]];
     if (filtros.size) filas.push(['Filtro: ' + textoFiltros(filtros)]);
-    filas.push([], [titulo(l)], COLS.map(c => c.label));
+    filas.push([], [titulo(l)], colsDe(l).map(c => c.label));
     for (const c of l.ver) {
       const id = cod(c.cliente);
-      filas.push([/^\d+$/.test(id) ? Number(id) : id, String(c.razon || '').trim(), direccion(c), String(c.dias || '').trim()]);
+      filas.push([/^\d+$/.test(id) ? Number(id) : id, String(c.razon || '').trim(), direccion(c), String(c.dias || '').trim(), ...(l.grupo ? [c.promotor] : [])]);
     }
     const ws = XLSX.utils.aoa_to_sheet(filas);
-    ws['!cols'] = [{wch: 10}, {wch: 40}, {wch: 50}, {wch: 16}];
+    ws['!cols'] = [{wch: 10}, {wch: 40}, {wch: 50}, {wch: 16}, {wch: 26}];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Sin compra');
     XLSX.writeFile(wb, `Sin compra ${l.unidad} - ${nombre} ${mes}.xlsx`);
   }
 
-  // cncTabla: CNC que muestra la tabla para ese promotor (null si la solapa es de segmento o marca)
-  async function abrir({ codigo, nombre, un, cncTabla }) {
+  // rutas: [{codigo, promotor}]; grupo: ventana de un supervisor, suma la columna Promotor
+  // cncTabla: CNC que muestra la tabla para esa fila (null si la solapa es de segmento o marca)
+  async function abrir({ rutas, nombre, grupo, un, cncTabla }) {
     cerrar();
     const mes = getSelectedMonth();
     const compradores = compradoresDelMes(un);
@@ -219,16 +232,16 @@ const SinCompra = (() => {
 
     const cuerpo = v.querySelector('.sc-cuerpo');
     try {
-      const l = await cargarLista(codigo, un, mes, compradores);
-      if (!l.total) { cuerpo.innerHTML = `<div class="sc-msg">No hay clientes en la cartera del código ${esc(codigo)}.</div>`; return; }
+      const l = await cargarLista(rutas, grupo, un, mes, compradores);
+      if (!l.total) { cuerpo.innerHTML = `<div class="sc-msg">No hay clientes en la cartera de ${esc(nombre)} (código ${esc(rutas.map(r => r.codigo).join(', ') || 'sin cargar')}).</div>`; return; }
       const filtros = new Map();
       let posFiltro = '';
       const nota = cncTabla !== null && cncTabla !== l.sin.length
-        ? `<div class="sc-nota">La tabla muestra ${fmt(cncTabla)} CNC: cuenta las compras cargadas en esta ruta. La lista mira cliente por cliente, con compras de cualquier ruta.</div>` : '';
+        ? `<div class="sc-nota">La tabla muestra ${fmt(cncTabla)} CNC: cuenta las compras cargadas en cada ruta. La lista mira cliente por cliente, con compras de cualquier ruta.</div>` : '';
       const pintar = () => {
         l.ver = l.sin.filter(c => pasa(c, filtros));
         cuerpo.innerHTML = (filtros.size ? `<div class="sc-filtro-aviso"><span>${esc(textoFiltros(filtros))}</span><button type="button" data-quitar>Quitar filtros</button></div>` : '') +
-          `<h3>${titulo(l)}</h3>${nota}` + (l.sin.length ? tabla(l.ver, filtros) : '<div class="sc-msg">Toda la cartera ya compró.</div>');
+          `<h3>${titulo(l)}</h3>${nota}` + (l.sin.length ? tabla(l, l.ver, filtros) : '<div class="sc-msg">Toda la cartera ya compró.</div>');
       };
       cuerpo.onclick = e => {
         const b = e.target.closest('[data-col]');
