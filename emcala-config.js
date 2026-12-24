@@ -14,7 +14,9 @@ const EMCALA_HOLIDAYS = [
   '2026-06-15', '2026-06-20', '2026-07-09', '2026-08-17',
   '2026-10-12', '2026-11-23', '2026-12-25',
   '2026-12-26',   // sábado sin trabajo: la venta del jueves 24 se entrega el lunes 28
-  '2027-01-01'
+  '2026-12-31',   // jueves sin trabajo
+  '2027-01-01',
+  '2027-01-02'    // sábado sin trabajo: la venta del miércoles 30 se entrega el lunes 4
 ];
 
 // Promotores y supervisores con tratamiento especial en la UI del Planificador.
