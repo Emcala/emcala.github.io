@@ -166,29 +166,6 @@ body {
     border-color: var(--border-glow);
 }
 
-.header-stats {
-    display: flex;
-    gap: 8px;
-}
-
-.stat-badge {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 10px;
-    background: var(--bg-tertiary);
-    border-radius: 20px;
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--text-secondary);
-    border: 1px solid var(--border-color);
-}
-
-.stat-badge i {
-    font-size: 11px;
-    color: var(--accent-secondary);
-}
-
 /* ==========================================
    LAYOUT
    ========================================== */
@@ -1621,9 +1598,6 @@ body {
         width: var(--sidebar-width);
     }
 
-    .header-stats {
-        display: none;
-    }
 }
 
 /* ==========================================
