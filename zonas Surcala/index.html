@@ -46,6 +46,7 @@
     <script defer src="data.js"></script>
     <script defer src="map.js"></script>
     <script defer src="ui.js"></script>
+    <script defer src="favoritos.js"></script>
     <script defer src="app.js"></script>
 </head>
 
@@ -70,6 +71,16 @@
 
     <!-- Capas como botones redondeados sobre el mapa (los arma map.js) -->
     <div id="capas-chips"></div>
+    <div id="menu-favoritos" hidden>
+        <div id="fav-lista"></div>
+        <form id="fav-form">
+            <label for="fav-nombre">Guardar lo que estoy viendo</label>
+            <div class="fav-guardar">
+                <input type="text" id="fav-nombre" maxlength="30" placeholder="Nombre, ej. Lunes y jueves" autocomplete="off">
+                <button type="submit">Guardar</button>
+            </div>
+        </form>
+    </div>
     <div id="sidebar-backdrop"></div>
 
     <!-- Main Layout -->

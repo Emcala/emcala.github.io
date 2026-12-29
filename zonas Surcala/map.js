@@ -171,6 +171,7 @@ const MapManager = {
                 if (DataService.isLoaded) {
                     this.renderAll();
                     if (window.UI) UI.applyClientFilters();
+                    if (window.Favoritos) Favoritos.aplicarInicial();
                 }
             }, 100);
         });
@@ -343,9 +344,14 @@ const MapManager = {
     },
 
     avisoDibujo() {
+        this.aviso('Marcá los puntos del área en el mapa. Para cerrarla, tocá de nuevo el último punto.');
+    },
+
+    aviso(texto) {
+        document.querySelectorAll('.map-toast').forEach(t => t.remove());
         const toast = document.createElement('div');
         toast.className = 'map-toast';
-        toast.textContent = 'Marcá los puntos del área en el mapa. Para cerrarla, tocá de nuevo el último punto.';
+        toast.textContent = texto;
         document.getElementById('map-container').appendChild(toast);
         setTimeout(() => toast.remove(), 5000);
     },
@@ -391,8 +397,9 @@ const MapManager = {
             pintar.forEach(f => f());
             document.getElementById('ccc-cnc-legend').hidden = !document.getElementById('floating-show-venta').checked;
         };
-        body.addEventListener('change', actualizar);
+        body.addEventListener('change', () => { actualizar(); Favoritos.actualizar(); });
         actualizar();
+        Favoritos.init();
     },
 
     // Hasta dónde llegan, desde arriba del mapa, el buscador y los botones de capas
@@ -1001,6 +1008,7 @@ const MapManager = {
         const showZonesInput = document.getElementById('floating-show-promoter-zones');
         const showZones = showZonesInput ? showZonesInput.checked : false;
         const initialVisibility = showZones ? 'visible' : 'none';
+        const zoneColorProp = document.getElementById('floating-color-freq')?.checked ? 'FrecuenciaColor' : 'PromotorColor';
 
         this.map.addLayer({
             id: 'promoter-zones-fill',
@@ -1008,7 +1016,7 @@ const MapManager = {
             source: 'promoter-zones',
             layout: { visibility: initialVisibility },
             paint: {
-                'fill-color': ['get', 'PromotorColor'],
+                'fill-color': ['get', zoneColorProp],
                 'fill-opacity': 0.2
             }
         });
@@ -1019,7 +1027,7 @@ const MapManager = {
             source: 'promoter-zones',
             layout: { visibility: initialVisibility },
             paint: {
-                'line-color': ['get', 'PromotorColor'],
+                'line-color': ['get', zoneColorProp],
                 'line-width': 2,
                 'line-dasharray': [2, 2],
                 'line-opacity': 0.8

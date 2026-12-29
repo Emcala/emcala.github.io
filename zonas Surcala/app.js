@@ -45,12 +45,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Render UI
         UI.renderUI();
+        Favoritos.datosListos = true;
 
         // Si el mapa ya terminó de cargar antes que los datos, dibujamos ahora.
         // Si no, lo hará el handler map.on('load') de map.js (isLoaded ya es true).
         if (MapManager.isLoaded) {
             MapManager.renderAll();
             UI.applyClientFilters();
+            Favoritos.aplicarInicial();
         }
     }, 50);
 });

@@ -280,6 +280,139 @@ button:focus-visible {
     color: inherit;
 }
 
+/* Favoritos */
+#chip-favoritos i:first-child {
+    color: #f29900;
+}
+
+#menu-favoritos {
+    position: absolute;
+    top: 62px;
+    left: calc(var(--panel) + 16px);
+    z-index: 930;
+    width: 350px;
+    padding: 8px 0 16px;
+    background: var(--bg-secondary);
+    border-radius: 16px;
+    box-shadow: var(--shadow-md);
+}
+
+#menu-favoritos[hidden] {
+    display: none;
+}
+
+#fav-lista {
+    max-height: 45vh;
+    overflow-y: auto;
+}
+
+.fav-vacio {
+    padding: 10px 18px 4px;
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--text-secondary);
+}
+
+.fav-fila {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding-right: 8px;
+}
+
+.fav-fila:hover {
+    background: var(--bg-hover);
+}
+
+.fav-fila.en-uso {
+    background: var(--accent-glow);
+}
+
+.fav-usar {
+    flex: 1;
+    min-width: 0;
+    padding: 14px 4px 14px 18px;
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+    font-size: 15px;
+    font-weight: 500;
+    text-align: left;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.fav-abrir {
+    flex-shrink: 0;
+    height: 30px;
+    padding: 0 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 15px;
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.fav-abrir.prendido {
+    border-color: transparent;
+    background: var(--chip-on);
+    color: var(--chip-on-text);
+    font-weight: 500;
+}
+
+.fav-borrar {
+    font-size: 14px;
+}
+
+#fav-form {
+    margin-top: 8px;
+    padding: 14px 18px 0;
+    border-top: 1px solid var(--border-color);
+}
+
+#fav-form label {
+    display: block;
+    margin-bottom: 8px;
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+
+.fav-guardar {
+    display: flex;
+    gap: 8px;
+}
+
+#fav-nombre {
+    flex: 1;
+    min-width: 0;
+    height: 40px;
+    padding: 0 14px;
+    border: 1px solid var(--border-color);
+    border-radius: 20px;
+    background: transparent;
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 16px;
+    outline: none;
+}
+
+#fav-nombre:focus {
+    border-color: var(--accent-secondary);
+}
+
+.fav-guardar button {
+    height: 40px;
+    padding: 0 18px;
+    border: none;
+    border-radius: 20px;
+    background: var(--accent-primary);
+    color: #fff;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+}
+
 /* ==========================================
    LAYOUT
    ========================================== */
@@ -1838,6 +1971,13 @@ button:focus-visible {
         overflow-x: auto;
         scrollbar-width: none;
         pointer-events: auto;
+    }
+
+    #menu-favoritos {
+        top: 116px;
+        left: 12px;
+        right: 12px;
+        width: auto;
     }
 
     #capas-chips::-webkit-scrollbar {

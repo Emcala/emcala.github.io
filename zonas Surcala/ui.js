@@ -587,6 +587,7 @@ const UI = {
         });
         const restringido = this.cascadeActivos.size < this.cascadeTodasLasClaves().length;
         MapManager.updateNoClientesFilter(pares, restringido);
+        if (window.Favoritos) Favoritos.actualizar();
 
         // Re-renderizar las zonas para que los contadores reflejen el filtro
         this.renderCustomZonesList();
