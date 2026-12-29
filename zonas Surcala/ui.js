@@ -18,7 +18,7 @@ const UI = {
     },
 
     initTheme() {
-        const saved = localStorage.getItem('surcala_theme') || 'dark';
+        const saved = localStorage.getItem('surcala_theme') || 'light';
         document.documentElement.setAttribute('data-theme', saved);
         this.updateThemeIcon(saved);
     },
@@ -27,13 +27,12 @@ const UI = {
         const btn = document.getElementById('btn-theme');
         if (!btn) return;
         btn.innerHTML = theme === 'dark'
-            ? '<i class="fas fa-sun"></i>'
-            : '<i class="fas fa-moon"></i>';
-        btn.title = theme === 'dark' ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro';
+            ? '<i class="fas fa-sun"></i> Tema claro'
+            : '<i class="fas fa-moon"></i> Tema oscuro';
     },
 
     toggleTheme() {
-        const current = document.documentElement.getAttribute('data-theme') || 'dark';
+        const current = document.documentElement.getAttribute('data-theme') || 'light';
         const next = current === 'dark' ? 'light' : 'dark';
         document.documentElement.setAttribute('data-theme', next);
         localStorage.setItem('surcala_theme', next);
@@ -41,16 +40,55 @@ const UI = {
         if (MapManager.setTheme) MapManager.setTheme(next);
     },
 
+    esCelular() {
+        return window.matchMedia('(max-width: 768px)').matches;
+    },
+
+    // Panel: columna a la izquierda en la computadora, hoja que sube desde abajo en el celular
+    togglePanel(forzar) {
+        const panel = document.getElementById('sidebar');
+        const abrir = typeof forzar === 'boolean' ? forzar : !panel.classList.contains('sidebar-open');
+        panel.classList.toggle('sidebar-open', abrir);
+        document.getElementById('sidebar-backdrop').classList.toggle('abierto', abrir);
+        if (!abrir) panel.classList.remove('buscando');
+        if (abrir && this.esCelular() && MapManager.togglePanelCapas) MapManager.togglePanelCapas(false);
+    },
+
+    // En el celular el panel tapa el mapa: se cierra cuando hay que ver o dibujar algo en él
+    cerrarPanelEnCelular() {
+        if (this.esCelular()) this.togglePanel(false);
+    },
+
+    bindPanelYCuenta() {
+        // En el celular arranca cerrado para no tapar el mapa
+        this.togglePanel(!this.esCelular());
+        document.getElementById('sidebar-toggle').onclick = () => this.togglePanel();
+        document.getElementById('sidebar-backdrop').onclick = () => this.togglePanel(false);
+
+        // Manija: se cierra tocándola o deslizándola hacia abajo
+        const manija = document.getElementById('manija');
+        let y0 = null;
+        manija.onclick = () => this.togglePanel(false);
+        manija.addEventListener('touchstart', (e) => { y0 = e.touches[0].clientY; }, { passive: true });
+        manija.addEventListener('touchend', (e) => {
+            if (y0 !== null && e.changedTouches[0].clientY - y0 > 40) this.togglePanel(false);
+            y0 = null;
+        });
+
+        // Menú de la cuenta
+        const sesion = EmcalaAuth.getSession() || {};
+        const nombre = String(sesion.nombre || sesion.usuario || '?').trim();
+        document.getElementById('btn-cuenta').textContent = nombre.charAt(0).toUpperCase();
+        document.getElementById('cuenta-nombre').textContent = nombre;
+        const menu = document.getElementById('menu-cuenta');
+        document.getElementById('btn-cuenta').onclick = (e) => { e.stopPropagation(); menu.classList.toggle('abierto'); };
+        document.addEventListener('click', () => menu.classList.remove('abierto'));
+        document.getElementById('btn-portal').onclick = () => { window.location.href = EmcalaAuth.PORTAL_URL; };
+        document.getElementById('btn-salir').onclick = () => EmcalaAuth.logout();
+    },
+
     bindEvents() {
-        // Sidebar toggle (en móvil arranca cerrado para no tapar el mapa)
-        if (window.matchMedia('(max-width: 768px)').matches) {
-            const sb = document.getElementById('sidebar');
-            if (sb) sb.classList.remove('sidebar-open');
-        }
-        document.getElementById('sidebar-toggle').onclick = () => {
-            document.getElementById('sidebar').classList.toggle('sidebar-open');
-            setTimeout(() => MapManager.map && MapManager.map.invalidateSize(), 300);
-        };
+        this.bindPanelYCuenta();
         // Tabs
         document.querySelectorAll('.tab-btn').forEach(btn => {
             btn.onclick = () => {
@@ -68,6 +106,7 @@ const UI = {
         // Search
         const searchInput = document.getElementById('search-clients');
         const clearBtn = document.getElementById('clear-search');
+        searchInput.onfocus = () => { if (this.esCelular()) document.getElementById('sidebar').classList.add('buscando'); };
         searchInput.oninput = () => {
             clearBtn.classList.toggle('visible', searchInput.value.length > 0);
             this.filterClients(searchInput.value);
@@ -124,6 +163,7 @@ const UI = {
         if (btnDraw) {
             btnDraw.onclick = () => {
                 if (window.MapManager) {
+                    this.cerrarPanelEnCelular();
                     MapManager.startDrawingCustomZone();
                 }
             };
@@ -596,7 +636,9 @@ const UI = {
         list.querySelectorAll('.client-item').forEach(el => {
             el.onclick = () => {
                 const c = DataService.byId ? DataService.byId.get(el.dataset.id) : null;
-                if (c) MapManager.flyToClient(c);
+                if (!c) return;
+                this.cerrarPanelEnCelular();
+                MapManager.flyToClient(c);
             };
         });
     },
@@ -658,6 +700,7 @@ const UI = {
 
         // Cambiar a la pestaña de impresión automáticamente
         document.getElementById('tab-btn-print').click();
+        this.togglePanel(true);
 
         this.updatePrintPreview();
     },

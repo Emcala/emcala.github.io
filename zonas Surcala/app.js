@@ -4,7 +4,6 @@
 document.addEventListener('DOMContentLoaded', () => {
     // ── Auth check ──
     if (!EmcalaAuth.requireLogin()) return;
-    EmcalaAuth.renderUserBadge('emcala-user-badge');
 
     let config = {};
     try {

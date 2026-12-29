@@ -10,7 +10,7 @@
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap"
+    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap"
         rel="stylesheet">
 
     <!-- Preconnect to CDNs to speed up TLS handshakes -->
@@ -50,40 +50,33 @@
 </head>
 
 <body>
-    <!-- Header -->
-    <header id="app-header">
-        <div class="header-left">
-            <button id="sidebar-toggle" class="icon-btn" title="Menú">
-                <i class="fas fa-bars"></i>
-            </button>
-            <div class="brand">
-                <div class="brand-icon">
-                    <i class="fas fa-map-marked-alt"></i>
-                </div>
-                <div class="brand-text">
-                    <h1>SURCALA</h1>
-                    <span class="brand-subtitle">Mapa de Clientes</span>
-                </div>
-            </div>
-        </div>
-        <div class="header-right">
-            <button id="btn-theme" class="icon-btn" title="Cambiar tema">
-                <i class="fas fa-sun"></i>
-            </button>
-            <button id="btn-refresh" class="icon-btn" title="Recargar datos">
-                <i class="fas fa-sync-alt"></i>
-            </button>
-            <button id="btn-config" class="icon-btn" title="Configuración">
-                <i class="fas fa-cog"></i>
-            </button>
-            <div id="emcala-user-badge" style="display:flex;align-items:center;"></div>
+    <!-- Buscador flotante: cliente o dirección -->
+    <header class="hdr" id="map-search-widget">
+        <button class="hdr-icono" id="sidebar-toggle" aria-label="Mostrar u ocultar el panel"><i class="fas fa-bars"></i></button>
+        <input type="text" id="map-search-input" placeholder="Buscar cliente o dirección" aria-label="Buscar cliente o dirección"
+            autocomplete="off">
+        <button class="hdr-icono hdr-limpiar" id="map-search-clear" aria-label="Borrar la búsqueda"><i class="fas fa-times"></i></button>
+        <button id="btn-cuenta" aria-label="Mi cuenta">·</button>
+        <div id="map-search-results" class="map-search-results"></div>
+        <div id="menu-cuenta">
+            <div class="cuenta-nombre" id="cuenta-nombre"></div>
+            <button id="btn-portal"><i class="fas fa-house"></i> Volver al Portal</button>
+            <button id="btn-refresh"><i class="fas fa-sync-alt"></i> Recargar datos</button>
+            <button id="btn-config"><i class="fas fa-cog"></i> Configuración</button>
+            <button id="btn-theme"></button>
+            <button id="btn-salir"><i class="fas fa-right-from-bracket"></i> Cerrar sesión</button>
         </div>
     </header>
+
+    <!-- Capas como botones redondeados sobre el mapa (los arma map.js) -->
+    <div id="capas-chips"></div>
+    <div id="sidebar-backdrop"></div>
 
     <!-- Main Layout -->
     <div id="app-layout">
         <!-- Sidebar -->
         <aside id="sidebar" class="sidebar-open">
+            <button id="manija" aria-label="Cerrar el panel"></button>
             <!-- Tab Navigation -->
             <div class="sidebar-tabs">
                 <button class="tab-btn active" data-tab="tab-filters" id="tab-btn-filters">
@@ -336,18 +329,6 @@
 
         <!-- Map Container -->
         <main id="map-container">
-            <!-- Floating Map Search -->
-            <div id="map-search-widget" class="map-search-widget hidden">
-                <div class="map-search-input-wrap">
-                    <i class="fas fa-search"></i>
-                    <input type="text" id="map-search-input" placeholder="Buscar cliente o dirección (calle y altura)..."
-                        autocomplete="off">
-                    <button class="clear-search" id="map-search-clear" title="Cerrar"><i
-                            class="fas fa-times"></i></button>
-                </div>
-                <div id="map-search-results" class="map-search-results"></div>
-            </div>
-
             <div id="map"></div>
 
             <!-- Loading Overlay -->

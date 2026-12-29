@@ -315,64 +315,104 @@ const MapManager = {
 
     addCustomControls() {
         const container = document.createElement('div');
-        container.className = 'map-custom-control';
-
-        const centerBtn = document.createElement('a');
-        centerBtn.href = '#';
-        centerBtn.className = 'map-control-btn maplibregl-ctrl-group';
-        centerBtn.title = 'Ir a Base Suralnor';
-        centerBtn.innerHTML = '<i class="fas fa-building" style="margin:8px"></i>';
-        centerBtn.onclick = (e) => {
-            e.preventDefault();
-            this.map.flyTo({ center: [-58.7779553, -34.4253947], zoom: 16 });
+        container.className = 'map-custom-control maplibregl-ctrl';
+        const boton = (id, titulo, icono, alTocar) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.id = id;
+            b.className = 'map-control-btn';
+            b.title = titulo;
+            b.setAttribute('aria-label', titulo);
+            b.innerHTML = `<i class="fas ${icono}"></i>`;
+            b.onclick = alTocar;
+            container.appendChild(b);
         };
 
-        const selectBtn = document.createElement('a');
-        selectBtn.href = '#';
-        selectBtn.className = 'map-control-btn maplibregl-ctrl-group';
-        selectBtn.title = 'Seleccionar área';
-        selectBtn.innerHTML = '<i class="fas fa-draw-polygon" style="margin:8px"></i>';
-        selectBtn.onclick = (e) => {
-            e.preventDefault();
+        boton('btn-capas', 'Capas', 'fa-layer-group', () => this.togglePanelCapas());
+        boton('btn-seleccionar-area', 'Seleccionar área', 'fa-draw-polygon', () => {
             this.draw.changeMode('draw_polygon');
+            this.avisoDibujo();
+        });
+        boton('btn-base', 'Ir a Base Suralnor', 'fa-warehouse', () => {
+            this.map.flyTo({ center: [-58.7779553, -34.4253947], zoom: 16 });
+        });
 
-            // Notification toast
-            const toast = document.createElement('div');
-            toast.className = 'layer-panel-body'; // Reusing a nice style
-            toast.style.cssText = 'position:absolute; top:20px; left:50%; transform:translateX(-50%); background:var(--accent-primary); color:white; padding:10px 20px; border-radius:20px; z-index:2000; font-weight:500; font-size:14px; box-shadow:0 4px 12px rgba(0,0,0,0.15);';
-            toast.innerHTML = '<i class="fas fa-info-circle"></i> Haz clic en el mapa para dibujar el área';
-            document.getElementById('map-container').appendChild(toast);
-            setTimeout(() => toast.remove(), 4000);
-        };
-
-        const searchBtn = document.createElement('a');
-        searchBtn.href = '#';
-        searchBtn.className = 'map-control-btn maplibregl-ctrl-group';
-        searchBtn.title = 'Buscar cliente';
-        searchBtn.innerHTML = '<i class="fas fa-search" style="margin:8px"></i>';
-        searchBtn.onclick = (e) => {
-            e.preventDefault();
-            this.toggleSearchWidget(searchBtn);
-        };
-
-        container.appendChild(searchBtn);
-        container.appendChild(selectBtn);
-        container.appendChild(centerBtn);
-        this.map.getContainer().appendChild(container);
+        // Arriba de los botones propios de MapLibre (mi ubicación y zoom)
+        this.map.getContainer().querySelector('.maplibregl-ctrl-bottom-right').prepend(container);
+        this.initSearchWidget();
     },
 
-    toggleSearchWidget(btn) {
-        const widget = document.getElementById('map-search-widget');
-        const input = document.getElementById('map-search-input');
-        if (widget.classList.contains('hidden')) {
-            widget.classList.remove('hidden');
-            btn.classList.add('active');
-            input.focus();
-            this.initSearchWidget();
-        } else {
-            widget.classList.add('hidden');
-            btn.classList.remove('active');
-        }
+    avisoDibujo() {
+        const toast = document.createElement('div');
+        toast.className = 'map-toast';
+        toast.textContent = 'Marcá los puntos del área en el mapa. Para cerrarla, tocá de nuevo el último punto.';
+        document.getElementById('map-container').appendChild(toast);
+        setTimeout(() => toast.remove(), 5000);
+    },
+
+    // Panel "Capas": mes y unidades de Ventas, y el detalle de cada capa
+    togglePanelCapas(forzar) {
+        const panel = document.getElementById('panel-capas');
+        if (!panel) return;
+        const abrir = typeof forzar === 'boolean' ? forzar : panel.hidden;
+        panel.hidden = !abrir;
+        document.getElementById('btn-capas').classList.toggle('active', abrir);
+    },
+
+    // Los botones redondeados prenden y apagan los mismos interruptores del panel Capas
+    addCapasChips(body) {
+        const cont = document.getElementById('capas-chips');
+        const capas = [
+            ['floating-show-clients', 'fa-store', 'Clientes'],
+            ['floating-show-venta', 'fa-beer-mug-empty', 'Ventas'],
+            ['floating-color-freq', 'fa-palette', 'Días de visita'],
+            ['floating-show-promoter-zones', 'fa-draw-polygon', 'Zonas'],
+            ['floating-show-heladeras', 'fa-snowflake', 'EDF'],
+            ['floating-show-noclientes', 'fa-user-plus', 'Potenciales']
+        ];
+        const pintar = [];
+        capas.forEach(([id, icono, texto]) => {
+            const cb = document.getElementById(id);
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = 'capa-chip';
+            chip.innerHTML = `<i class="fas ${icono}"></i><span></span>`;
+            chip.onclick = () => cb.click();
+            cont.appendChild(chip);
+            pintar.push(() => {
+                chip.classList.toggle('activo', cb.checked);
+                chip.setAttribute('aria-pressed', String(cb.checked));
+                const mes = document.getElementById('venta-month');
+                chip.lastChild.textContent = id === 'floating-show-venta' && cb.checked && mes.selectedOptions[0]
+                    ? texto + ' ' + mes.selectedOptions[0].textContent : texto;
+            });
+        });
+        const actualizar = () => {
+            pintar.forEach(f => f());
+            document.getElementById('ccc-cnc-legend').hidden = !document.getElementById('floating-show-venta').checked;
+        };
+        body.addEventListener('change', actualizar);
+        actualizar();
+    },
+
+    // Hasta dónde llegan, desde arriba del mapa, el buscador y los botones de capas
+    bordeSuperior() {
+        const chips = document.getElementById('capas-chips').getBoundingClientRect();
+        return chips.bottom - this.map.getContainer().getBoundingClientRect().top + 8;
+    },
+
+    // Cuánto bajar el punto respecto del centro para que su cuadro entre debajo de los botones
+    bajadaParaPopup(popup) {
+        const alto = this.map.getContainer().clientHeight;
+        const falta = this.bordeSuperior() + popup.getElement().offsetHeight + 45 - alto / 2;
+        return [0, Math.round(Math.max(0, Math.min(alto / 2 - 40, falta)))];
+    },
+
+    // Si el cuadro quedó tapado por el buscador o los botones, corre el mapa lo justo
+    destaparPopup(popup) {
+        const arriba = popup.getElement().getBoundingClientRect().top - this.map.getContainer().getBoundingClientRect().top;
+        const falta = this.bordeSuperior() - arriba;
+        if (falta > 0) this.map.panBy([0, -falta], { duration: 250 });
     },
 
     initSearchWidget() {
@@ -382,7 +422,6 @@ const MapManager = {
         const input = document.getElementById('map-search-input');
         const clearBtn = document.getElementById('map-search-clear');
         const resultsDiv = document.getElementById('map-search-results');
-        const widget = document.getElementById('map-search-widget');
 
         let turno = 0;      // descarta respuestas de búsquedas viejas
         let espera = null;
@@ -393,16 +432,31 @@ const MapManager = {
             this.quitarPinDireccion();
             input.value = '';
             resultsDiv.innerHTML = '';
-            widget.classList.add('hidden');
-            const btn = document.querySelector('.map-control-btn[title="Buscar cliente"]');
-            if (btn) btn.classList.remove('active');
+            clearBtn.classList.remove('visible');
+            input.focus();
         };
 
         const cerrar = () => {
-            widget.classList.add('hidden');
-            const btn = document.querySelector('.map-control-btn[title="Buscar cliente"]');
-            if (btn) btn.classList.remove('active');
+            turno++;
+            clearTimeout(espera);
+            resultsDiv.innerHTML = '';
+            input.blur();
         };
+        input.onfocus = () => {
+            if (window.UI) UI.cerrarPanelEnCelular();
+            if (input.value.trim().length >= 2) input.oninput();
+        };
+        input.onkeydown = (e) => {
+            if (e.key === 'Escape') cerrar();
+            if (e.key === 'Enter') {
+                const primero = resultsDiv.querySelector('[data-dir], [data-id]');
+                if (primero) primero.click();
+            }
+        };
+        // Tocar el mapa u otro lugar cierra la lista de resultados
+        document.addEventListener('pointerdown', (e) => {
+            if (!document.getElementById('map-search-widget').contains(e.target)) resultsDiv.innerHTML = '';
+        });
 
         // direcciones: null = no aplica, 'buscando', o la lista de lugares encontrados
         const pintar = (clientes, direcciones) => {
@@ -437,7 +491,6 @@ const MapManager = {
                     const c = DataService.byId ? DataService.byId.get(item.dataset.id) : null;
                     if (c && !isNaN(c.Latitud) && !isNaN(c.Longitud)) {
                         input.value = c.Nombre;
-                        resultsDiv.innerHTML = '';
                         this.flyToClient(c);
                     }
                     cerrar();
@@ -445,6 +498,7 @@ const MapManager = {
             });
             resultsDiv.querySelectorAll('.map-search-result-item[data-dir]').forEach(item => {
                 item.onclick = () => {
+                    input.value = direcciones[+item.dataset.dir].titulo;
                     this.mostrarDireccion(direcciones[+item.dataset.dir]);
                     cerrar();
                 };
@@ -453,6 +507,7 @@ const MapManager = {
 
         input.oninput = () => {
             const query = input.value.trim();
+            clearBtn.classList.toggle('visible', input.value.length > 0);
             const miTurno = ++turno;
             clearTimeout(espera);
             if (query.length < 2) {
@@ -505,11 +560,11 @@ const MapManager = {
         html += fila('fa-draw-polygon', 'Zona Axum: ' + (r.zonas.length ? esc(r.zonas.join(', ')) : 'ninguna'));
         html += '</div>';
 
-        // El pin queda debajo del centro para que la ficha entre completa arriba
-        this.map.flyTo({ center: [d.lng, d.lat], zoom: 16, duration: 800, offset: [0, Math.round(this.map.getContainer().clientHeight * 0.25)] });
         this._pinDireccion = new maplibregl.Marker({ color: '#ef4444' }).setLngLat([d.lng, d.lat]).addTo(this.map);
-        this._popupDireccion = new maplibregl.Popup({ offset: 38, anchor: 'bottom', maxWidth: '300px', className: 'client-popup', closeOnClick: false })
+        this._popupDireccion = new maplibregl.Popup({ offset: 38, anchor: 'bottom', maxWidth: '300px', className: 'client-popup', closeOnClick: false, focusAfterOpen: false })
             .setLngLat([d.lng, d.lat]).setHTML(html).addTo(this.map);
+        // El pin queda debajo del centro para que la ficha entre completa arriba
+        this.map.flyTo({ center: [d.lng, d.lat], zoom: 16, duration: 800, offset: this.bajadaParaPopup(this._popupDireccion) });
         this._popupDireccion.on('close', () => { if (this._popupDireccion) this.quitarPinDireccion(); });
     },
 
@@ -575,51 +630,19 @@ const MapManager = {
         // Create an absolute positioned panel for MapLibre since it doesn't use L.Control
         const container = document.createElement('div');
         container.className = 'map-layer-panel';
-        container.style.position = 'absolute';
-        container.style.bottom = '30px';
-        container.style.right = '50px'; // To avoid overlapping native controls
-        container.style.zIndex = '10';
-
-        const header = document.createElement('div');
-        header.className = 'layer-panel-header';
-        const headerBtn = document.createElement('button');
-        headerBtn.className = 'layer-panel-toggle-btn';
-        headerBtn.innerHTML = '<i class="fas fa-layer-group"></i> <span>Capas</span> <i class="fas fa-chevron-up layer-chevron"></i>';
-        header.appendChild(headerBtn);
-        container.appendChild(header);
+        container.id = 'panel-capas';
+        container.hidden = true;
+        container.innerHTML = '<div class="layer-panel-header"><span>Capas</span><button type="button" class="hdr-icono" aria-label="Cerrar capas"><i class="fas fa-times"></i></button></div>';
+        container.querySelector('button').onclick = () => this.togglePanelCapas(false);
 
         const body = document.createElement('div');
         body.className = 'layer-panel-body';
         container.appendChild(body);
 
-        // Map style selector
-        const styleRow = document.createElement('div');
-        styleRow.className = 'layer-panel-row layer-panel-style-row';
-        const styleLabel = document.createElement('span');
-        styleLabel.className = 'layer-panel-label';
-        styleLabel.textContent = 'Estilo de mapa';
-        const styleSelect = document.createElement('select');
-        styleSelect.className = 'layer-panel-select';
-        styleSelect.id = 'map-style-selector';
-        Object.keys(this.tileLayerNames).forEach(key => {
-            const opt = document.createElement('option');
-            opt.value = key;
-            opt.textContent = this.tileLayerNames[key];
-            if (key === this._currentBaseMap) opt.selected = true;
-            styleSelect.appendChild(opt);
-        });
-        styleSelect.onchange = () => this.switchTileLayer(styleSelect.value);
-
-        // Selector de estilo de mapa desactivado: solo OpenStreetMap
-
-        const divider = document.createElement('div');
-        divider.className = 'layer-panel-divider';
-        body.appendChild(divider);
-
         // Toggle rows
         const toggles = [
             { id: 'show-clients', icon: 'fa-store', label: 'Clientes', default: true },
-            { id: 'color-freq', icon: 'fa-palette', label: 'Días de Visita', default: false },
+            { id: 'color-freq', icon: 'fa-palette', label: 'Color por día de visita', default: false },
             { id: 'show-promoter-zones', icon: 'fa-draw-polygon', label: 'Zonas de Promotores', default: false }
         ];
 
@@ -836,7 +859,7 @@ const MapManager = {
 
         body.appendChild(noCliWrap);
 
-        // Leyenda única al final: ■ CCC (verde) · ■ CNC (rojo)
+        // Leyenda sobre el mapa: ■ CCC (verde) · ■ CNC (rojo)
         const legend = document.createElement('div');
         legend.id = 'ccc-cnc-legend';
         legend.className = 'layer-panel-legend';
@@ -852,21 +875,10 @@ const MapManager = {
             item.appendChild(label);
             legend.appendChild(item);
         });
-        body.appendChild(legend);
-
-        // Collapse / expand
-        let collapsed = window.matchMedia('(max-width: 768px)').matches;
-        body.style.display = collapsed ? 'none' : '';
-        headerBtn.querySelector('.layer-chevron').style.transform = collapsed ? 'rotate(180deg)' : '';
-        container.classList.toggle('collapsed', collapsed);
-        headerBtn.onclick = () => {
-            collapsed = !collapsed;
-            body.style.display = collapsed ? 'none' : '';
-            headerBtn.querySelector('.layer-chevron').style.transform = collapsed ? 'rotate(180deg)' : '';
-            container.classList.toggle('collapsed', collapsed);
-        };
+        this.map.getContainer().appendChild(legend);
 
         this.map.getContainer().appendChild(container);
+        this.addCapasChips(body);
     },
 
     // Dibuja la posición del usuario como capas del mapa, siempre debajo de los clientes,
@@ -1039,7 +1051,7 @@ const MapManager = {
         if (clientFeatures.length > 0 && !this._hasAutoCentered) {
             const bounds = new maplibregl.LngLatBounds();
             clientFeatures.forEach(f => bounds.extend(f.geometry.coordinates));
-            this.map.fitBounds(bounds, { padding: 50, duration: 1000 });
+            this.map.fitBounds(bounds, { padding: { top: 120, bottom: 50, left: 50, right: 70 }, duration: 1000 });
             this._hasAutoCentered = true;
         }
 
@@ -1380,6 +1392,7 @@ const MapManager = {
     startDrawingCustomZone() {
         this.isDrawingCustomZone = true;
         this.draw.changeMode('draw_polygon');
+        this.avisoDibujo();
     },
 
     savePendingCustomZone(name, color) {
@@ -1640,8 +1653,11 @@ ${stats.especiales.map(e => `                                <span><i class="fas
         if (isMobile && recenter) {
             this.map.easeTo({
                 center: best.geometry.coordinates,
-                duration: 300
+                duration: 300,
+                offset: this.bajadaParaPopup(this._clientPopup)
             });
+        } else {
+            this.destaparPopup(this._clientPopup);
         }
     },
 
@@ -1827,18 +1843,20 @@ ${stats.especiales.map(e => `                                <span><i class="fas
             .setHTML(html)
             .addTo(this.map);
         if (isMobile && recenter) {
-            this.map.easeTo({ center: feature.geometry.coordinates, duration: 300 });
+            this.map.easeTo({ center: feature.geometry.coordinates, duration: 300, offset: this.bajadaParaPopup(this._clientPopup) });
+        } else {
+            this.destaparPopup(this._clientPopup);
         }
     },
 
     flyToClient(c) {
         if (!this.map || isNaN(c.Latitud) || isNaN(c.Longitud)) return;
-        this.map.flyTo({ center: [c.Longitud, c.Latitud], zoom: 17, duration: 800 });
-
-        new maplibregl.Popup({ offset: 15, className: 'client-popup' })
+        if (this._clientPopup) this._clientPopup.remove();
+        this._clientPopup = new maplibregl.Popup({ offset: 15, anchor: 'bottom', className: 'client-popup', focusAfterOpen: false })
             .setLngLat([c.Longitud, c.Latitud])
             .setHTML(this.generatePopupHtml(c))
             .addTo(this.map);
+        this.map.flyTo({ center: [c.Longitud, c.Latitud], zoom: 17, duration: 800, offset: this.bajadaParaPopup(this._clientPopup) });
     }
 };
 
