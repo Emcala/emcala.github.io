@@ -413,6 +413,13 @@ button:focus-visible {
     cursor: pointer;
 }
 
+/* Rol preventa: solo consulta */
+.solo-consulta #btn-config,
+.solo-consulta #tab-btn-sim,
+.solo-consulta #btn-export-csv {
+    display: none !important;
+}
+
 /* ==========================================
    LAYOUT
    ========================================== */

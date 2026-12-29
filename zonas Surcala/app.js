@@ -5,6 +5,9 @@ document.addEventListener('DOMContentLoaded', () => {
     // ── Auth check ──
     if (!EmcalaAuth.requireLogin()) return;
 
+    // Preventa consulta el mapa: sin cargar bases, simular ni bajar la cartera a Excel
+    document.body.classList.toggle('solo-consulta', EmcalaAuth.hasRole(['preventa']));
+
     let config = {};
     try {
         config = JSON.parse(localStorage.getItem('surcala_config') || '{}');

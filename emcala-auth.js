@@ -21,6 +21,12 @@ const EmcalaAuth = (() => {
   const CHECK_INTERVAL  = 60 * 1000;       // verificar cada 1 min
   const MAX_DIRTY_EXTENSION_MS = 3 * 60 * 60 * 1000; // tope extra con cambios sin guardar (3 h)
 
+  // Roles que solo pueden abrir algunas páginas del Portal (carpeta o carpeta/archivo).
+  // Cualquier otra que cargue este módulo los devuelve al menú.
+  const PAGINAS_POR_ROL = {
+    preventa: ['portal/index.html', 'zonas surcala/index.html']
+  };
+
   // ── VERIFICADOR DE CAMBIOS PENDIENTES ──────────────────────
   let _dirtyCheckFn = null;
   let _skipUnloadWarning = false;
@@ -219,7 +225,8 @@ const EmcalaAuth = (() => {
       supervisor: '#2563EB',
       trade:      '#D97706',
       tecnico:    '#059669',
-      promotor:   '#0891B2'
+      promotor:   '#0891B2',
+      preventa:   '#0891B2'
     };
 
     const rolColor = rolColors[session.rol.toLowerCase()] || '#6B7280';
@@ -310,6 +317,18 @@ const EmcalaAuth = (() => {
     }
     return false;
   }
+
+  // Cierra las páginas que no le corresponden al rol, aunque se entre escribiendo la dirección
+  function controlarPagina() {
+    const s = getSession();
+    const permitidas = s && PAGINAS_POR_ROL[s.rol.toLowerCase()];
+    if (!permitidas) return;
+    const partes = decodeURIComponent(window.location.pathname).toLowerCase().split('/').filter(Boolean);
+    if (window.location.pathname.endsWith('/')) partes.push('index.html');
+    if (partes.length < 2) return;   // la página de ingreso
+    if (!permitidas.includes(partes.slice(-2).join('/'))) window.location.replace(PORTAL_URL);
+  }
+  controlarPagina();
 
   // ── API PÚBLICA ────────────────────────────────────────────
 
