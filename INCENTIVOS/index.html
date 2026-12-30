@@ -132,8 +132,6 @@
     <div class="div"></div>
     <h1>INCENTIVOS</h1>
   </div>
-  <label for="selMes">MES</label>
-  <select id="selMes"></select>
   <button class="pri" id="btnActualizar">Actualizar</button>
   <button id="btnFoto">📷 Copiar foto</button>
   <input type="file" id="fileObj" accept=".xlsx,.xls" hidden>
@@ -192,34 +190,14 @@ async function fetchJson(url, opts) {
 }
 
 // ===== Mes y día de corte =====
-// MES = mes comercial que se muestra ('YYYY-MM'); DIA = último día con venta cargada de ese mes.
-// Sin elección del usuario se muestra el mes comercial actual (misma regla que el Planificador) o,
-// si todavía no tiene venta (el último día del mes ya vende para el siguiente), el anterior.
-const PRIMER_MES = '2026-12'; // el volumen por marca se guarda desde diciembre 2026
-const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
-let MES = getCommercialMonth(emcalaHoy());
-let mesElegido = ''; // mes que eligió el usuario; vacío = automático
+// El incentivo fue solo de diciembre 2026: el mes queda fijo y se ve siempre lo último cargado de ese mes.
+const MES = '2026-12';
 let DIA = '';
 
-const nombreMes = m => MESES[Number(m.slice(5)) - 1] + ' ' + m.slice(0, 4);
-function mesAnterior(m) {
-  const a = Number(m.slice(0, 4)), n = Number(m.slice(5));
-  return n === 1 ? `${a - 1}-12` : `${a}-${String(n - 1).padStart(2, '0')}`;
-}
-
-// Opciones: del mes comercial actual hacia atrás, hasta PRIMER_MES
-function pintarMeses() {
-  const lista = [];
-  for (let m = getCommercialMonth(emcalaHoy()); m >= PRIMER_MES; m = mesAnterior(m)) lista.push(m);
-  $('selMes').innerHTML = lista.map(m => `<option value="${m}">${nombreMes(m)}</option>`).join('');
-  $('selMes').value = MES;
-  $('btnObj').textContent = '📤 Subir objetivos de ' + nombreMes(MES).split(' ')[0].toLowerCase();
-}
-
-function ultimoDia(data) {
+function ultimoDia() {
   let max = '';
-  for (const cod in data.promotores) for (const f in data.promotores[cod].fechas) if (f > max) max = f;
-  return max;
+  for (const cod in DATA.promotores) for (const f in DATA.promotores[cod].fechas) if (f > max) max = f;
+  DIA = max;
 }
 
 // ===== Cargas =====
@@ -241,79 +219,48 @@ async function cargarCarteraMesas() {
   }
 }
 
-// Venta de un mes; null si la sesión fue rechazada
-async function cargarVenta(mes) {
-  const url = await EmcalaAuth.conToken(`${PLANIFICADOR_URL}?req=incentivos&cMonth=${mes}&_t=${Date.now()}`);
+async function cargarVenta() {
+  const url = await EmcalaAuth.conToken(`${PLANIFICADOR_URL}?req=incentivos&cMonth=${MES}&_t=${Date.now()}`);
   const j = await fetchJson(url);
-  if (EmcalaAuth.sesionRechazada(j, 'Acceso no autorizado')) return null;
+  if (EmcalaAuth.sesionRechazada(j, 'Acceso no autorizado')) return false;
   if (j.status !== 'success') throw new Error(j.message || 'respuesta inválida del Planificador');
-  return j;
+  DATA = j;
+  return true;
 }
 
-// Mes a mostrar con su venta: el elegido, o el actual y, si está vacío, el anterior
-async function cargarMes() {
-  let mes = mesElegido || getCommercialMonth(emcalaHoy());
-  let data = await cargarVenta(mes);
-  if (data && !mesElegido && !ultimoDia(data) && mesAnterior(mes) >= PRIMER_MES) {
-    mes = mesAnterior(mes);
-    data = await cargarVenta(mes);
-  }
-  return data && {mes, data};
-}
-
-let cargaId = 0; // si se cambia de mes durante una carga, vale solo la última
 async function actualizarTodo() {
-  const id = ++cargaId;
   carteraCache.clear();
   const btn = $('btnActualizar');
   btn.disabled = true;
   setStatus('');
   try {
-    const avisos = [];
-    const [venta] = await Promise.all([
-      cargarMes(),
-      cargarCarteraMesas().catch(e => { avisos.push('No pude cargar cartera y mesas (' + e.message + ').'); })
+    const [ventaOk] = await Promise.all([
+      cargarVenta(),
+      cargarCarteraMesas().catch(e => { setStatus('No pude cargar cartera y mesas (' + e.message + ').'); }),
+      cargarObjetivos().catch(e => { OBJ = null; setStatus('No pude cargar los objetivos (' + e.message + ').'); })
     ]);
-    if (!venta || id !== cargaId) return;
-    const obj = await leerObjetivos(venta.mes).catch(e => { avisos.push('No pude cargar los objetivos (' + e.message + ').'); return null; });
-    if (id !== cargaId) return;
-    MES = venta.mes;
-    DATA = venta.data;
-    OBJ = obj;
-    DIA = ultimoDia(DATA);
-    pintarMeses();
+    if (!ventaOk) return;
+    ultimoDia();
     render();
-    const actual = getCommercialMonth(emcalaHoy());
-    if (!mesElegido && MES !== actual) avisos.unshift(`${nombreMes(actual)} todavía no tiene venta cargada: se muestra ${nombreMes(MES)}.`);
-    setStatus(avisos.join(' '));
   } catch (e) {
-    if (id !== cargaId) return;
     $('contenido').className = 'empty';
     $('contenido').textContent = 'No se pudieron cargar los datos del Planificador.';
     setStatus('❌ ' + e.message);
   } finally {
-    if (id === cargaId) btn.disabled = false;
+    btn.disabled = false;
   }
 }
 
 $('btnActualizar').onclick = actualizarTodo;
-$('selMes').onchange = () => {
-  mesElegido = MES = $('selMes').value;
-  DATA = null; // no dejar a la vista (ni para la foto) la tabla del mes anterior
-  pintarMeses();
-  $('contenido').className = 'empty';
-  $('contenido').textContent = `Cargando ${nombreMes(MES)}…`;
-  actualizarTodo();
-};
 
 // ===== Objetivos de volumen (Supabase: incentivos_objetivos) =====
-async function leerObjetivos(mes) {
+async function cargarObjetivos() {
   const sb = EmcalaAuth.getSupabase();
   if (!sb) throw new Error('sin conexión a Supabase');
   const { data, error } = await sb.from('incentivos_objetivos')
-    .select('promotor, obj_michelob, obj_stellapg').eq('mes', mes);
+    .select('promotor, obj_michelob, obj_stellapg').eq('mes', MES);
   if (error) throw new Error(error.message);
-  return new Map((data || []).map(o => [o.promotor, o]));
+  OBJ = new Map((data || []).map(o => [o.promotor, o]));
 }
 
 // Botón de subida: solo para el auditor (la tabla también lo exige en Supabase)
@@ -373,8 +320,7 @@ $('fileObj').onchange = async e => {
   e.target.value = '';
   if (!f) return;
   const btn = $('btnObj');
-  const mes = MES; // los objetivos van al mes que se está mostrando
-  btn.disabled = $('selMes').disabled = $('btnActualizar').disabled = true;
+  btn.disabled = true;
   try {
     setStatus('Leyendo objetivos…');
     await cargarSheetJS();
@@ -385,24 +331,24 @@ $('fileObj').onchange = async e => {
     const sb = EmcalaAuth.getSupabase();
     const ahora = new Date().toISOString();
     const { error: errUp } = await sb.from('incentivos_objetivos')
-      .upsert(objs.map(o => ({ ...o, mes, actualizado_en: ahora })), { onConflict: 'mes,promotor' });
+      .upsert(objs.map(o => ({ ...o, mes: MES, actualizado_en: ahora })), { onConflict: 'mes,promotor' });
     if (errUp) throw new Error(errUp.message);
     // Se borran los promotores del mes que ya no vienen en el Excel
     const lista = '(' + objs.map(o => '"' + o.promotor.replace(/"/g, '') + '"').join(',') + ')';
-    const { error: errDel } = await sb.from('incentivos_objetivos').delete().eq('mes', mes).not('promotor', 'in', lista);
+    const { error: errDel } = await sb.from('incentivos_objetivos').delete().eq('mes', MES).not('promotor', 'in', lista);
     if (errDel) throw new Error(errDel.message);
 
-    OBJ = await leerObjetivos(mes);
+    await cargarObjetivos();
     render();
     const tMi = objs.reduce((a, o) => a + o.obj_michelob, 0), tSp = objs.reduce((a, o) => a + o.obj_stellapg, 0);
     const enMesas = MESAS ? new Set(MESAS.map(m => norm(m.promotor))) : null;
     const sinMesa = enMesas ? objs.filter(o => !enMesas.has(o.promotor)).map(o => o.promotor_nombre) : [];
-    setStatus(`Objetivos de ${nombreMes(mes)} cargados: ${objs.length} promotores · Michelob ${nfd(tMi)} · Pure Gold ${nfd(tSp)}` +
+    setStatus(`Objetivos cargados: ${objs.length} promotores · Michelob ${nfd(tMi)} · Pure Gold ${nfd(tSp)}` +
       (sinMesa.length ? ` · sin mesa: ${sinMesa.join(', ')}` : ''));
   } catch (err) {
     setStatus('❌ Objetivos: ' + err.message);
   } finally {
-    btn.disabled = $('selMes').disabled = $('btnActualizar').disabled = false;
+    btn.disabled = false;
   }
 };
 
@@ -536,7 +482,7 @@ function render() {
   const D = DIA;
   if (!D) {
     cont.className = 'empty';
-    cont.textContent = `El Planificador todavía no tiene venta cargada para ${nombreMes(MES)}.`;
+    cont.textContent = 'El Planificador todavía no tiene venta cargada de diciembre 2026.';
     return;
   }
   const calc = calcularPromotores(D);
@@ -999,7 +945,6 @@ $('btnFoto').onclick = async () => {
 
 // ===== Inicio =====
 if (typeof EmcalaAuth !== 'undefined') EmcalaAuth.renderUserBadge('userBadgeContainer');
-pintarMeses();
 actualizarTodo();
 </script>
 </body>
