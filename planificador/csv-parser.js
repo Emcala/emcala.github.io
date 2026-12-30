@@ -94,7 +94,8 @@
           }
         });
       }
-      const cacheTareasCliente = new Map();   // tareas del cliente ya clasificadas (una vez por cliente)
+      const cacheTareasCliente = new Map();   // tareas del cliente ya clasificadas (una vez por plana y cliente)
+      const planasPrestadas = {};             // días validados con la plana de otro mes, porque falta la suya
       // Acumulador de ventas: { [plannerDate]: { [promoterNameUpper]: { cerveza: 0, nabs: 0 } } }
       let allDatesSales = {};
       let totalLinesProcessed = 0;
@@ -263,10 +264,13 @@
         // cualquier SKU del segmento. El maestro de SKUs sigue siendo la compuerta.
         // CV NABS (único): cuentan las tareas con BUSINESS = UNG.
         const normClientId = String(clientId).replace(/^0+/, '');
-        let tareasCli = cacheTareasCliente.get(normClientId);
+        const mesPlana = usarPlanaDe(plannerDate);   // las tareas van por el mes de la visita, no por el de la entrega
+        if (mesPlana !== plannerDate.slice(0, 7)) planasPrestadas[plannerDate.slice(0, 7)] = mesPlana;
+        const claveCliente = mesPlana + '|' + normClientId;
+        let tareasCli = cacheTareasCliente.get(claveCliente);
         if (tareasCli === undefined) {
           tareasCli = construirTareasCliente(clientId, normClientId);
-          cacheTareasCliente.set(normClientId, tareasCli);
+          cacheTareasCliente.set(claveCliente, tareasCli);
         }
 
         if (skuData && csvSkuCode) {
@@ -503,7 +507,8 @@
         return null;
       });
 
-      alert(`Subiendo ${processedDatesCount} fechas (${payload.length} registros) a la nube, por favor esperá...`);
+      const avisoPlana = Object.keys(planasPrestadas).map(m => `\n\n⚠️ Falta la plana de tareas de ${m}: el CV se calculó con la de ${planasPrestadas[m]}. Cuando la subas, volvé a cargar la venta.`).join('');
+      alert(`Subiendo ${processedDatesCount} fechas (${payload.length} registros) a la nube, por favor esperá...${avisoPlana}`);
       
       // ENVIAR DIRECTO A LA NUBE (sin localStorage intermediario).
       // Se devuelve la promesa para que el botón de importar siga ocupado hasta terminar.

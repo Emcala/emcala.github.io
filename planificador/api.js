@@ -12,6 +12,7 @@
     let skusPorTarea = null;        // { claveTarea: Set(sku normalizado) } SKUs que validan cada tarea (RPC planificador_skus_tarea)
     let marcaSkus = null;           // { MARCA: Set(sku normalizado) } marcas sacadas de los SKUs que validan (RPC planificador_skus_marcas)
     let tareasSyncedMonth = null;
+    let planasCV = {};              // { 'AAAA-MM': plana leída } para la importación en curso
     let visitasMaster = null;       // { clienteId: Set(díaSemana 0-6) }  (1 = lunes ... 6 = sábado)
 
     function loadSkuMaster() {
@@ -164,7 +165,7 @@
     }
 
     // Lee la plana del mes de a páginas (PostgREST devuelve hasta 1.000 filas por pedido).
-    async function syncTareas(cMonth) {
+    async function leerPlana(cMonth) {
       const PAGINA = 1000;
       const map = {};
       const ung = {};
@@ -195,12 +196,34 @@
         }
         if (filas.length < PAGINA) break;
       }
-      tareasMaster = map;
-      tareasUng = ung;
-      tareasMeta = meta;
-      tareasSyncedMonth = cMonth;
       console.log('Plana de Tareas (Supabase)', cMonth, ':', total, 'tareas en', Object.keys(map).length, 'clientes');
-      return Object.keys(map).length;
+      return { tareas: map, ung: ung, meta: meta, clientes: Object.keys(map).length };
+    }
+
+    // La VENTA cuenta para el mes de la entrega; las TAREAS, para el mes del día de visita (fecha del Planificador).
+    // Ej.: visita 30/12 con entrega 04/01 -> venta de enero, tareas de diciembre.
+    // Por eso se leen dos planas: la del mes comercial y la del mes anterior (su primer día se visita ese mes).
+    async function syncTareas(cMonth) {
+      const p = cMonth.split('-').map(Number);
+      const anterior = p[1] === 1 ? (p[0] - 1) + '-12' : p[0] + '-' + String(p[1] - 1).padStart(2, '0');
+      const [previa, actual] = await Promise.all([leerPlana(anterior), leerPlana(cMonth)]);
+      planasCV = {};
+      if (previa.clientes) planasCV[anterior] = previa;
+      if (actual.clientes) planasCV[cMonth] = actual;
+      return Object.keys(planasCV).length;
+    }
+
+    // Deja activa la plana que valida ese día y devuelve su mes. Si la de ese mes todavía no se cargó, usa la anterior.
+    function usarPlanaDe(plannerDate) {
+      const mes = plannerDate.slice(0, 7), meses = Object.keys(planasCV).sort();
+      const usada = meses.filter(m => m <= mes).pop() || meses[0];
+      if (usada && usada !== tareasSyncedMonth) {
+        tareasMaster = planasCV[usada].tareas;
+        tareasUng = planasCV[usada].ung;
+        tareasMeta = planasCV[usada].meta;
+        tareasSyncedMonth = usada;
+      }
+      return usada;
     }
 
     // "LUN,JUE" -> Set(1, 4). "0" o vacío -> Set vacío (cliente sin día de visita).
@@ -248,10 +271,11 @@
 
     // Carga las tres fuentes. Devuelve null si está todo bien, o el motivo para frenar la importación.
     async function cargarDatosCV(cMonth) {
+      tareasSyncedMonth = null;
       try {
         const [nSkus, nTareas, nVisitas, nMarcas, nEnlaces] = await Promise.all([syncSkus(), syncTareas(cMonth), syncVisitas(), syncMarcas(), syncSkusTarea()]);
         if (!nEnlaces) console.warn('La base de SKUs no trae tareas enlazables: se valida solo por marca.');
-        if (!nTareas) return 'No hay plana de tareas cargada para ' + cMonth + '.\nCargala desde este mismo botón y volvé a importar las ventas.';
+        if (!nTareas) return 'No hay plana de tareas cargada para ' + cMonth + ' ni para el mes anterior.\nCargala desde este mismo botón y volvé a importar las ventas.';
         if (!nSkus) return 'No hay SKUs cargados en la nube.\nCargá el maestro de SKUs y volvé a importar las ventas.';
         if (!nMarcas) return 'No se pudieron leer las marcas de los SKUs que validan.\nRevisá la función planificador_skus_marcas en Supabase y volvé a importar las ventas.';
         if (!nVisitas) return 'No hay maestro de clientes con días de visita en la nube.\nCargalo desde la página Cargas y volvé a importar las ventas.';
